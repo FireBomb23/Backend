@@ -1,0 +1,14 @@
+{% extends "laboratorio/base.html" %}
+{% block content %}
+<section style="max-width:640px">
+  <h1>{{ titulo }}</h1>
+  <form method="post">{% csrf_token %}
+    {{ form.non_field_errors }}
+    {% for field in form %}
+      <label>{{ field.label }}</label>{{ field }}{{ field.errors }}
+    {% endfor %}
+    <button class="btn" type="submit">Guardar</button>
+    <a class="btn grey" href="javascript:history.back()">Voltar</a>
+  </form>
+</section>
+{% endblock %}
