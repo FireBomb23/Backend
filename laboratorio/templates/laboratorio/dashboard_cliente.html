@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+    <meta charset="UTF-8">
+    <title>Portal do Cliente</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+<nav class="navbar navbar-dark bg-primary px-4">
+    <span class="navbar-brand">DentalLab | Portal do Cliente ({{ request.user.username }})</span>
+    <a href="{% url 'logout' %}" class="btn btn-outline-light btn-sm">Sair</a>
+</nav>
+
+<div class="container my-4">
+    {% for msg in messages %}<div class="alert alert-success">{{ msg }}</div>{% endfor %}
+
+    {% if notificacoes %}
+    <div class="alert alert-warning">
+        <strong>Notificações do Laboratório:</strong>
+        <ul class="mb-0 mt-1">
+            {% for n in notificacoes %}
+            <li>{{ n.mensagem }} <a href="{% url 'notificacao_ler' n.pk %}" class="ms-2 fw-bold">Ver / Marcar lida</a></li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
+
+    <div class="row g-4">
+        <div class="col-md-5">
+            <div class="card shadow-sm">
+                <div class="card-header bg-white"><strong>Solicitar Novo Trabalho</strong></div>
+                <div class="card-body">
+                    <form method="POST" action="{% url 'cliente_pedido_novo' %}" enctype="multipart/form-data">
+                        {% csrf_token %}
+                        <div class="mb-2">
+                            <label class="form-label small">Médico Dentista</label>
+                            <select name="medico" class="form-select form-select-sm" required>
+                                {% for m in medicos %}<option value="{{ m.pk }}">{{ m.nome }}</option>{% endfor %}
+                            </select>
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label small">Paciente</label>
+                            <select name="paciente" class="form-select form-select-sm" required>
+                                {% for p in pacientes %}<option value="{{ p.pk }}">{{ p.nome }}</option>{% endfor %}
+                            </select>
+                        </div>
+                        <div class="row g-2 mb-2">
+                            <div class="col-7">
+                                <label class="form-label small">Tipo de Trabalho</label>
+                                <select name="tipo_trabalho" class="form-select form-select-sm" required>
+                                    {% for tp in tipos %}<option value="{{ tp.pk }}">{{ tp.designacao }}</option>{% endfor %}
+                                </select>
+                            </div>
+                            <div class="col-5">
+                                <label class="form-label small">Cor</label>
+                                <select name="cor" class="form-select form-select-sm">
+                                    <option value="">-- N/A --</option>
+                                    {% for c in cores %}<option value="{{ c.pk }}">{{ c }}</option>{% endfor %}
+                                </select>
+                            </div>
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label small">Odontograma (Selecionar Dentes)</label>
+                            <div class="border rounded p-2 bg-light" style="max-height: 120px; overflow-y: auto;">
+                                {% for d in dentes %}
+                                <label class="me-2 small"><input type="checkbox" name="dentes" value="{{ d.numero_fdi }}"> {{ d.numero_fdi }}</label>
+                                {% endfor %}
+                            </div>
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label small">Descrição / Notas Clínicas</label>
+                            <textarea name="descricao" class="form-control form-control-sm" rows="2" required></textarea>
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label small">Enviar Fotografias</label>
+                            <input type="file" name="foto" accept="image/*" class="form-control form-control-sm">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small">Enviar Ficheiro STL (Trabalho Digital)</label>
+                            <input type="file" name="stl" accept=".stl" class="form-control form-control-sm">
+                        </div>
+                        <button class="btn btn-primary w-100">Submeter Trabalho</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-7">
+            <div class="card shadow-sm">
+                <div class="card-header bg-white"><strong>Os Meus Trabalhos</strong></div>
+                <div class="card-body">
+                    <table class="table table-hover table-sm">
+                        <thead><tr><th>#</th><th>Paciente</th><th>Tipo</th><th>Estado</th><th>Prazo</th><th></th></tr></thead>
+                        <tbody>
+                        {% for t in trabalhos %}
+                        <tr>
+                            <td>{{ t.pk }}</td>
+                            <td>{{ t.encomenda.paciente }}</td>
+                            <td>{{ t.tipo_trabalho }}</td>
+                            <td><span class="badge bg-info text-dark">{{ t.estado }}</span></td>
+                            <td>{{ t.data_limite|default:"-" }}</td>
+                            <td><a href="{% url 'trabalho_detail' t.pk %}" class="btn btn-sm btn-outline-primary">Detalhes / Notas</a></td>
+                        </tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+</body>
+</html>
