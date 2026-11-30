@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+    <meta charset="UTF-8">
+    <title>Painel Colaborador</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+<nav class="navbar navbar-dark bg-dark px-4">
+    <span class="navbar-brand">DentalLab | Colaborador: <strong>{{ request.user.username }}</strong>
+        {% if is_rececionista %}<span class="badge bg-info text-dark ms-2">Rececionista</span>{% endif %}
+    </span>
+    <a href="{% url 'logout' %}" class="btn btn-outline-light btn-sm">Sair</a>
+</nav>
+
+<div class="container my-4">
+    {% for msg in messages %}<div class="alert alert-info">{{ msg }}</div>{% endfor %}
+
+    {% if is_rececionista %}
+    <div class="card mb-4 border-info shadow-sm">
+        <div class="card-header bg-info text-dark"><strong>Receção: Trabalhos Criados por Clientes (Aguardam Aceitação)</strong></div>
+        <div class="card-body">
+            {% for p in pendentes %}
+            <form method="POST" action="{% url 'trabalho_aceitar' p.pk %}" class="row g-2 align-items-center mb-2 border-bottom pb-2">
+                {% csrf_token %}
+                <div class="col-md-5">
+                    <strong>#{{ p.pk }} - {{ p.tipo_trabalho }}</strong> ({{ p.encomenda.paciente }})<br>
+                    <small class="text-muted">{{ p.descricao }}</small>
+                </div>
+                <div class="col-md-4">
+                    <label class="small">Data Limite:</label>
+                    <input type="date" name="data_limite" class="form-control form-control-sm" required>
+                </div>
+                <div class="col-md-3">
+                    <button class="btn btn-success btn-sm w-100 mt-3">Aceitar Trabalho</button>
+                </div>
+            </form>
+            {% empty %}<p class="text-muted mb-0">Não existem pedidos pendentes de aceitação.</p>{% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    <div class="card mb-4 shadow-sm">
+        <div class="card-header bg-white"><strong>Trabalhos Disponíveis e em Execução</strong></div>
+        <div class="card-body">
+            {% for t in disponiveis %}
+            <div class="border rounded p-3 mb-3 bg-white">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <div>
+                        <a href="{% url 'trabalho_detail' t.pk %}" class="h6 text-decoration-none">Trabalho #{{ t.pk }} - {{ t.tipo_trabalho }}</a>
+                        <span class="badge bg-warning text-dark ms-2">{{ t.estado }}</span>
+                        <span class="text-muted small ms-2">Responsável: {{ t.colaborador_atual.username|default:"Livre" }}</span>
+                    </div>
+                    <span class="badge bg-secondary">Prazo: {{ t.data_limite|default:"Sem data" }}</span>
+                </div>
+
+                <div class="row g-2">
+                    <form method="POST" action="{% url 'trabalho_assumir' t.pk %}" class="col-md-5 d-flex gap-2">
+                        {% csrf_token %}
+                        <select name="etapa" class="form-select form-select-sm" required>
+                            <option value="Digitalização / Modelo">1. Digitalização / Modelo</option>
+                            <option value="Desenho CAD">2. Desenho CAD</option>
+                            <option value="Fresagem / Sinterização">3. Fresagem / Sinterização</option>
+                            <option value="Acabamento e Glaze">4. Acabamento e Glaze</option>
+                        </select>
+                        <button class="btn btn-primary btn-sm text-nowrap">Assumir Etapa</button>
+                    </form>
+
+                    <form method="POST" action="{% url 'trabalho_finalizar_etapa' t.pk %}" class="col-md-7 d-flex gap-2">
+                        {% csrf_token %}
+                        <select name="acao" class="form-select form-select-sm" required>
+                            <option value="passar">Passar p/ outro colaborador</option>
+                            <option value="finalizar">Finalizar trabalho</option>
+                            <option value="standby">Colocar em standby</option>
+                        </select>
+                        <select name="novo_colaborador" class="form-select form-select-sm">
+                            {% for c in colaboradores %}<option value="{{ c.id }}">{{ c.username }}</option>{% endfor %}
+                        </select>
+                        <input type="text" name="justificacao" placeholder="Justificação (se Standby)" class="form-control form-control-sm">
+                        <button class="btn btn-success btn-sm text-nowrap">Terminar Etapa</button>
+                    </form>
+                </div>
+            </div>
+            {% empty %}<p class="text-muted">Sem trabalhos ativos de momento.</p>{% endfor %}
+        </div>
+    </div>
+
+    <div class="card shadow-sm">
+        <div class="card-header bg-white"><strong>Trabalhos Já Realizados</strong></div>
+        <div class="card-body">
+            <ul class="list-group list-group-flush">
+                {% for r in realizados %}
+                <li class="list-group-item d-flex justify-content-between">
+                    <span>#{{ r.pk }} - {{ r.tipo_trabalho }} ({{ r.encomenda.paciente }})</span>
+                    <a href="{% url 'trabalho_detail' r.pk %}" class="btn btn-sm btn-outline-secondary">Consultar</a>
+                </li>
+                {% empty %}<li class="list-group-item text-muted">Nenhum trabalho concluído ainda.</li>{% endfor %}
+            </ul>
+        </div>
+    </div>
+</div>
+</body>
+</html>
