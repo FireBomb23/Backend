@@ -1,0 +1,28 @@
+{% extends "laboratorio/base.html" %}
+{% block content %}
+<section>
+  <h1>Encomenda #{{ e.pk }} <span class="tag">{{ e.estado }}</span></h1>
+  <p><b>Paciente:</b> {{ e.paciente }} ({{ e.paciente.idade|default:"?" }} anos) &nbsp; <b>Médico:</b> {{ e.medico }} ({{ e.medico.clinica }})<br>
+     <b>Data:</b> {{ e.data_encomenda|date:"d/m/Y" }} &nbsp; <b>Prevista:</b> {{ e.data_prevista_entrega|default:"-" }} &nbsp;
+     <b>Progresso:</b> {{ resumo.percentagem_conclusao|floatformat:0 }}%{% if resumo.em_atraso %} ⚠ em atraso{% endif %}</p>
+  <p>{{ e.observacoes|default:"" }}</p><p><i>{{ e.informacoes_clinicas|default:"" }}</i></p>
+  <a class="btn" href="{% url 'encomenda_editar' e.pk %}">Editar</a>
+  <a class="btn" href="{% url 'trabalho_novo' e.pk %}">+ Trabalho</a>
+  <form class="inline" method="post" action="{% url 'encomenda_cancelar' e.pk %}">{% csrf_token %}
+    <input name="motivo" placeholder="Motivo do cancelamento" required>
+    <button class="btn red">Cancelar encomenda</button></form>
+  <form class="inline" method="post" action="{% url 'encomenda_apagar' e.pk %}" onsubmit="return confirm('Apagar?')">{% csrf_token %}
+    <button class="btn grey">Apagar</button></form>
+</section>
+<section><h2>Trabalhos</h2>
+  <table><tr><th>#</th><th>Tipo</th> <th>Material</th><th>Cor</th><th>Estado</th><th>%</th></tr>
+  {% for t in trabalhos %}<tr><td><a href="{% url 'trabalho_detail' t.pk %}">{{ t.pk }}</a></td><td>{{ t.tipo_trabalho }}</td><td>{{ t.material|default:"-" }}</td><td>{{ t.cor|default:"-" }}</td><td>{{ t.estado }}</td><td>{{ t.percentagem_conclusao }}%</td></tr>
+  {% empty %}<tr><td colspan="6">Sem trabalhos.</td></tr>{% endfor %}</table>
+</section>
+<div class="grid">
+<section><h2>Etapas da encomenda</h2>
+  <table>{% for s in etapas %}<tr><td>{{ s.ordem }}</td><td>{{ s.designacao }}</td><td>{{ s.estado }}</td></tr>{% endfor %}</table></section>
+<section><h2>Histórico de alterações</h2>
+  <table>{% for h in historico %}<tr><td>{{ h.data_alteracao|date:"d/m/Y H:i" }}</td><td>{{ h.tipo_alteracao }}</td><td>{{ h.descricao }}</td><td>{{ h.utilizador_responsavel }}</td></tr>{% endfor %}</table></section>
+</div>
+{% endblock %}

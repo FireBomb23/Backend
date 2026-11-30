@@ -1,0 +1,27 @@
+{% extends "laboratorio/base.html" %}
+{% load lab_extras %}
+{% block content %}
+<section>
+  <h1>Trabalho #{{ t.pk }} – {{ t.tipo_trabalho }} <span class="tag">{{ t.estado }}</span></h1>
+  <p><a href="{% url 'encomenda_detail' t.encomenda_id %}">← Encomenda #{{ t.encomenda_id }}</a><br>
+     <b>Material:</b> {{ t.material|default:"-" }} &nbsp; <b>Cor:</b> {{ t.cor|default:"-" }} &nbsp; <b>Dentes:</b> {{ dentes_txt|default:"-" }}<br>
+     <b>Progresso:</b> <span class="bar"><i style="width:{{ t.percentagem_conclusao }}%"></i></span> {{ t.percentagem_conclusao }}%</p>
+  <p>{{ t.descricao|default:"" }}</p>
+  {% if t.estado != "Concluído" and t.estado != "Entregue" and t.estado != "Cancelado" %}
+  <form class="inline" method="post" action="{% url 'trabalho_avancar' t.pk %}">{% csrf_token %}<button class="btn">Avançar etapa ▶</button></form>{% endif %}
+</section>
+<div class="grid">
+<section><h2>Etapas</h2><table>{% for s in etapas %}<tr><td>{{ s.ordem }}</td><td>{{ s.designacao }}</td><td>{{ s.estado }}</td><td>{{ s.data_fim|default:"" }}</td></tr>{% endfor %}</table></section>
+<section><h2>Grupos de dentes</h2>
+  {% for g in grupos %}<p><b>{{ g.designacao }}</b> ({{ g.cor|default:"sem cor" }}{% if g.material %}, {{ g.material }}{% endif %}): {% for d in g.dentes.all %}{{ d.numero_fdi }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endfor %}
+  <form method="post" action="{% url 'grupo_novo' t.pk %}">{% csrf_token %}{{ grupo_form.as_p }}<button class="btn">Criar grupo</button></form></section>
+<section><h2>Materiais</h2>
+  <table>{% for x in materiais %}<tr><td>{{ x.material }}</td><td>{{ x.quantidade }}</td></tr>{% endfor %}</table>
+  <form method="post" action="{% url 'material_add' t.pk %}">{% csrf_token %}{{ material_form.as_p }}<button class="btn">Adicionar</button></form></section>
+<section><h2>Ficheiros e fotografias</h2>
+  <ul>{% for x in ficheiros %}<li><a href="{{ x.caminho|media_href }}">{{ x.nome }}</a></li>{% endfor %}</ul>
+  <form method="post" enctype="multipart/form-data" action="{% url 'ficheiro_upload' t.pk %}">{% csrf_token %}{{ upload_form.as_p }}<button class="btn">Carregar ficheiro</button></form>
+  <p>{% for x in fotografias %}<a href="{{ x.caminho|media_href }}"><img src="{{ x.caminho|media_href }}" width="90"></a> {% endfor %}</p>
+  <form method="post" enctype="multipart/form-data" action="{% url 'fotografia_upload' t.pk %}">{% csrf_token %}{{ upload_form.as_p }}<button class="btn">Carregar fotografia</button></form></section>
+</div>
+{% endblock %}
