@@ -1,3 +1,5 @@
+{# Listagem de encomendas com pesquisa e filtro por estado, renderizada pela view `encomenda_list`.
+   Recebe `encomendas` (da vista SQL `vw_encomendas_resumo`), lista de `estados`, filtro ativo `estado` e termo `q`. #}
 {% extends "laboratorio/base.html" %}
 {% block content %}
 <section>
@@ -6,19 +8,35 @@
     <input class="form-control" name="q" value="{{ q }}" placeholder="Paciente ou médico" style="margin:0">
     <select class="form-control" name="estado" style="margin:0;max-width:200px">
       <option value="">Todos os estados</option>
-      {% for e in estados %}<option value="{{ e }}" {% if e == estado %}selected{% endif %}>{{ e }}</option>{% endfor %}
+      {% for e in estados %}
+      <option value="{{ e }}" {% if e == estado %}selected{% endif %}>{{ e }}</option>
+      {% endfor %}
     </select>
     <button class="btn">Filtrar</button>
   </form>
   <table>
-    <tr><th>#</th><th>Data</th><th>Paciente</th><th>Médico / Clínica</th><th>Estado</th><th>Progresso</th><th>Prevista</th></tr>
+    <tr>
+      <th>#</th>
+      <th>Data</th>
+      <th>Paciente</th>
+      <th>Médico / Clínica</th>
+      <th>Estado</th>
+      <th>Progresso</th>
+      <th>Prevista</th>
+    </tr>
     {% for e in encomendas %}
-    <tr><td><a href="{% url 'encomenda_detail' e.id_encomenda %}">{{ e.id_encomenda }}</a></td>
-      <td>{{ e.data_encomenda|date:"d/m/Y" }}</td><td>{{ e.paciente }}</td><td>{{ e.medico }}<br><small>{{ e.clinica }}</small></td>
+    <tr>
+      <td><a href="{% url 'encomenda_detail' e.id_encomenda %}">{{ e.id_encomenda }}</a></td>
+      <td>{{ e.data_encomenda|date:"d/m/Y" }}</td>
+      <td>{{ e.paciente }}</td>
+      <td>{{ e.medico }}<br><small>{{ e.clinica }}</small></td>
       <td><span class="tag">{{ e.estado }}</span>{% if e.em_atraso %} ⚠{% endif %}</td>
       <td><span class="bar"><i style="width:{{ e.percentagem_conclusao|floatformat:0 }}%"></i></span> {{ e.percentagem_conclusao|floatformat:0 }}%</td>
-      <td>{{ e.data_prevista_entrega|default:"-" }}</td></tr>
-    {% empty %}<tr><td colspan="7">Sem encomendas.</td></tr>{% endfor %}
+      <td>{{ e.data_prevista_entrega|default:"-" }}</td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="7">Sem encomendas.</td></tr>
+    {% endfor %}
   </table>
 </section>
 {% endblock %}

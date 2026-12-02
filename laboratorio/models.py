@@ -1,4 +1,7 @@
-"""Modelos partilhados reexportados da app principal `lab` para evitar duplicação ORM."""
+"""
+O que é: Reexportação dos modelos ORM da app `lab` para a app `laboratorio` e constantes de estados para formulários/templates.
+Para a defesa: Evita duplicar tabelas ou modelos no Django — existe uma única fonte de verdade em `lab/models.py` ligada à base de dados PostgreSQL.
+"""
 
 from lab.models import (
     Clinica,

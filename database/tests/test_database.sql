@@ -1,6 +1,7 @@
 -- =============================================================================
--- LabCD - Suite de Testes Funcionais em PostgreSQL (T1 a T14)
--- Executada dentro de uma transação com ROLLBACK para não deixar dados de teste.
+-- LabCD - Suite de Testes Funcionais em PostgreSQL (T1 a T15)
+-- Executada dentro de uma transação (BEGIN ... ROLLBACK) para validar triggers,
+-- funções, procedimentos e vistas sem deixar dados de teste na base de dados.
 -- =============================================================================
 
 BEGIN;

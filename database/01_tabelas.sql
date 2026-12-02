@@ -1,6 +1,27 @@
 -- =============================================================================
--- LabCD - Esquema Base PostgreSQL (Tabelas e Índices)
--- Ordem de execução: 1
+-- LabCD · Esquema base PostgreSQL (tabelas e índices)
+-- Ordem de execução: 1 de 7
+-- =============================================================================
+--
+-- O QUE É ESTE FICHEIRO
+--   Cria todas as tabelas do laboratório de prótese dentária, da clínica que
+--   encomenda até ao dente que vai ser trabalhado.
+--
+-- PARA A DEFESA (o que convém saber dizer)
+--   * A cadeia principal é: clínica → médico → encomenda → trabalho.
+--     Uma encomenda é de um médico e de um paciente, e pode ter vários trabalhos
+--     (ex.: uma coroa e uma ponte no mesmo pedido).
+--   * Os dentes seguem a notação FDI (11–48), que é a norma internacional.
+--     Um "grupo de dentes" liga vários dentes ao mesmo material e cor.
+--   * Escolhas de ON DELETE:
+--       - CASCADE   → apagar uma encomenda leva consigo trabalhos, etapas e
+--                     ficheiros, porque não fazem sentido sozinhos.
+--       - RESTRICT  → não se pode apagar uma clínica com médicos, nem um
+--                     material que já foi usado num trabalho.
+--   * O CHECK em trabalhos.percentagem_conclusao garante valores entre 0 e 100
+--     logo na base de dados, mesmo que a aplicação falhe a validar.
+--   * Os índices estão nas chaves estrangeiras e no campo "estado", que são as
+--     colunas mais usadas em JOINs e filtros.
 -- =============================================================================
 
 -- 1. Tabelas Base (sem dependências diretas)

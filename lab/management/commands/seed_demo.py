@@ -1,3 +1,8 @@
+"""
+O que é: Comando de gestão Django (`python manage.py seed_demo`) que cria dados iniciais de demonstração na base de dados.
+Para a defesa: É idempotente (pode correr várias vezes no deploy sem duplicar registos) e cria clínica, médicos com acesso OMD+PIN, utilizadores de teste e uma encomenda demo usando os procedimentos SQL.
+"""
+
 from datetime import date, timedelta
 
 from django.contrib.auth.models import User
@@ -21,11 +26,14 @@ from lab.models import (
 )
 
 
+# Comando registado no Django para popular o ambiente de demonstração de forma segura.
 class Command(BaseCommand):
     help = "Popula utilizadores e dados de demonstração idempotentes (Web, Mobile e Admin) na BD LabCD."
 
+    # Tudo corre numa única transação atómica: se falhar a meio, faz rollback completo.
     @transaction.atomic
     def handle(self, *args, **options):
+        # Cria clínica e configuração do portal sem duplicar caso o NIF já exista.
         clinica, _ = Clinica.objects.get_or_create(
             nif="501234567",
             defaults={
@@ -77,6 +85,7 @@ class Command(BaseCommand):
         if created_pac:
             paciente.refresh_from_db(fields=["idade"])
 
+        # Cria utilizadores demo para os três perfis (Admin, Colaborador/Técnico e Clínica/Cliente).
         admin_user, created_admin = User.objects.get_or_create(
             username="admin",
             defaults={
@@ -132,6 +141,7 @@ class Command(BaseCommand):
             },
         )
 
+        # Cria uma encomenda e trabalho inicial apenas se ainda não existir, recorrendo às stored procedures da BD.
         if not Trabalho.objects.filter(descricao="Coroa demo sobre dente 11").exists():
             tipo = TipoTrabalho.objects.order_by("id_tipo_trabalho").first()
             cor = Cor.objects.order_by("id_cor").first()

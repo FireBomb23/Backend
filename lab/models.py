@@ -1,3 +1,16 @@
+"""Modelos da app `lab`: espelham as tabelas PostgreSQL do laboratório.
+
+PARA A DEFESA
+- Quase todos os modelos têm `managed = False`: o Django NÃO cria nem altera
+  estas tabelas. Quem as cria são os scripts SQL da pasta `database/`
+  (as chaves, CHECKs, triggers e vistas ficam na base de dados).
+- Os nomes das tabelas (`db_table`) e das colunas são os do SQL, em português.
+- O perfil (PerfilUtilizador) liga cada utilizador do Django a um tipo:
+  ADMIN, COLABORADOR ou CLIENTE (clínica).
+- As tabelas do portal (mensagens, solicitações, notificações, newsletter,
+  códigos de recuperação) vêm do script 07_tabelas_portal.sql.
+"""
+
 from django.contrib.auth.models import User
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models

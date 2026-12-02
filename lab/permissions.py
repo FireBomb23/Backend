@@ -1,3 +1,12 @@
+"""Regras de acesso da API.
+
+PARA A DEFESA
+- Três perfis: ADMIN (ou superuser), COLABORADOR (laboratório) e CLIENTE
+  (clínica, só se tiver clínica associada).
+- `is_staff_lab` junta admin e colaborador: é quem trabalha no laboratório.
+- Um cliente só deve ver o que pertence à sua própria clínica.
+"""
+
 from django.core.exceptions import ObjectDoesNotExist
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 

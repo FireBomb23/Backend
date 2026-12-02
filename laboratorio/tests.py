@@ -1,3 +1,12 @@
+"""
+Suite de testes da interface web MTV (`laboratorio`) do projeto LabCD.
+
+Cobre o website público, autenticação por email ou username, redirecionamento
+para os painéis por perfil (Admin, Colaborador, Cliente), criação de encomendas
+e trabalhos via procedimentos armazenados, fluxo do colaborador, pedidos do
+cliente com dentes FDI/STL, mensagens sincronizadas e páginas auxiliares.
+"""
+
 import shutil
 import tempfile
 from datetime import date, timedelta
@@ -15,8 +24,11 @@ from laboratorio import models as m
 
 
 class LaboratorioMtvTests(TestCase):
+    """Testes funcionais das views e templates Django da app `laboratorio`."""
+
     @classmethod
     def setUpClass(cls):
+        """Carrega os scripts SQL `01` a `07` na base de dados de teste."""
         db_dir = Path(settings.BASE_DIR).parent / "database"
         scripts = (
             "01_tabelas.sql",
@@ -33,6 +45,7 @@ class LaboratorioMtvTests(TestCase):
         super().setUpClass()
 
     def setUp(self):
+        """Prepara media temporária, clínica, médico, paciente e utilizadores Admin, Colaborador e Cliente."""
         self.media_dir = tempfile.mkdtemp(prefix="labcd_mtv_media_")
         self.addCleanup(shutil.rmtree, self.media_dir, True)
         override = override_settings(MEDIA_ROOT=self.media_dir)
@@ -99,6 +112,7 @@ class LaboratorioMtvTests(TestCase):
         self.dente12 = m.Dente.objects.get(numero_fdi=12)
 
     def test_website_login_email_username_and_dashboards(self):
+        """Valida acesso ao website, login por email/username e abertura dos painéis por perfil."""
         self.assertEqual(self.client.get("/").status_code, 200)
 
         # Login por email (Admin)
@@ -131,6 +145,7 @@ class LaboratorioMtvTests(TestCase):
         self.assertEqual(self.client.get("/painel/cliente/").status_code, 200)
 
     def test_encomendas_trabalhos_fluxo_completo_mtv(self):
+        """Valida criação de encomenda, pesquisa, adição de trabalho, grupos FDI, notas, avanço e fluxo do colaborador."""
         self.client.force_login(self.admin_user)
 
         # Criar encomenda completa via view MTV
@@ -231,6 +246,7 @@ class LaboratorioMtvTests(TestCase):
         self.assertEqual(trab.colaborador_atual_id, self.admin_user.pk)
 
     def test_cliente_pedido_dentes_e_paginas_auxiliares(self):
+        """Valida submissão de pedido pelo cliente (FDI + STL), mensagens sincronizadas com a API e páginas auxiliares."""
         self.client.force_login(self.cliente_user)
         res_ped = self.client.post(
             "/cliente/pedido/novo/",

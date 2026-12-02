@@ -1,3 +1,14 @@
+"""Configuração do Django.
+
+PARA A DEFESA
+- Os segredos e a ligação à base de dados vêm de variáveis de ambiente (.env),
+  nunca ficam escritos no código. Há valores por omissão só para desenvolvimento.
+- A base de dados é PostgreSQL. Em produção (Render) usa-se DATABASE_URL; em
+  local usam-se POSTGRES_DB, POSTGRES_USER, etc.
+- O CORS está ativo para o frontend web e a app Flutter poderem chamar a API.
+- O host do Render é acrescentado automaticamente a ALLOWED_HOSTS.
+"""
+
 import os
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse

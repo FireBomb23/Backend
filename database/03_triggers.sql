@@ -1,6 +1,22 @@
 -- =============================================================================
--- LabCD - Triggers e Funções de Gatilho (PL/pgSQL)
--- Ordem de execução: 3 (após 02_funcoes_procedimentos.sql)
+-- LabCD · Triggers (gatilhos automáticos)
+-- Ordem de execução: 3 de 7 (depois de 02_funcoes_procedimentos.sql)
+-- =============================================================================
+--
+-- O QUE É ESTE FICHEIRO
+--   Regras que a base de dados aplica sozinha, sem ninguém as chamar.
+--
+-- PARA A DEFESA (o que convém saber dizer)
+--   * BEFORE altera ou rejeita a linha antes de gravar; AFTER reage depois de
+--     gravar. Por isso a idade e as datas são tratadas em BEFORE e a auditoria
+--     em AFTER.
+--   * 1) A idade do paciente é sempre calculada a partir da data de nascimento,
+--     nunca escrita à mão, para não ficar desatualizada.
+--   * 2) A auditoria regista na tabela historico_alteracoes quem criou ou mudou
+--     o estado de cada encomenda (usa CURRENT_USER). Dá rastreabilidade.
+--   * 3) A entrega prevista não pode ser anterior à data da encomenda.
+--   * 4) Encomendas concluídas não podem ser apagadas, para manter o histórico.
+--   * DROP TRIGGER IF EXISTS antes de cada CREATE torna o script repetível.
 -- =============================================================================
 
 -- Trigger 1: Preencher/atualizar automaticamente a idade do paciente ao inserir ou alterar data_nascimento

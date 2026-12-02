@@ -1,1 +1,21 @@
-{% extends "laboratorio/base.html" %}{% block heading %}Notificações{% endblock %}{% block subtitle %}Alertas de prova, aceitação e entrega.{% endblock %}{% block content %}<section>{% for n in notificacoes %}<p>{{ n.mensagem }} <small>{{ n.data_criacao|date:"d/m/Y H:i" }}</small> {% if not n.lida %}<a class="tag" href="{% url 'notificacao_ler' n.pk %}">Marcar lida</a>{% endif %}</p>{% empty %}<div class="empty"><b>Sem notificações pendentes</b><br>Todas as atualizações foram consultadas.</div>{% endfor %}</section>{% endblock %}
+{% extends "laboratorio/base.html" %}
+
+{% block heading %}Notificações{% endblock %}
+{% block subtitle %}Alertas de prova, aceitação e entrega.{% endblock %}
+
+{% block content %}
+<section>
+  {% for n in notificacoes %}
+  <p>
+    {{ n.mensagem }}
+    <small>{{ n.data_criacao|date:"d/m/Y H:i" }}</small>
+    {% if not n.lida %}<a class="tag" href="{% url 'notificacao_ler' n.pk %}">Marcar lida</a>{% endif %}
+  </p>
+  {% empty %}
+  <div class="empty">
+    <b>Sem notificações pendentes</b><br>
+    Todas as atualizações foram consultadas.
+  </div>
+  {% endfor %}
+</section>
+{% endblock %}

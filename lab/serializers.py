@@ -1,3 +1,8 @@
+"""
+O que é: Serializers DRF da app `lab` que validam e convertem os modelos da base de dados LabCD para JSON.
+Para a defesa: Fazem a ponte entre o schema relacional em PostgreSQL (incluindo campos calculados e stored procedures) e os contratos esperados pelo portal web e app mobile.
+"""
+
 from pathlib import Path
 from uuid import uuid4
 
@@ -62,6 +67,7 @@ class PerfilUtilizadorSerializer(serializers.ModelSerializer):
         )
 
 
+# Devolve os dados do utilizador autenticado já normalizados para o formato do portal (papel, nome, clinica/medico).
 class AuthUserSerializer(serializers.ModelSerializer):
     perfil = serializers.SerializerMethodField()
     utilizadorId = serializers.SerializerMethodField()
@@ -125,6 +131,7 @@ class AuthUserSerializer(serializers.ModelSerializer):
         return None
 
 
+# Cria um utilizador Django e o respetivo PerfilUtilizador numa única transação atómica (evita contas órfãs).
 class RegistarUtilizadorSerializer(serializers.Serializer):
     username = serializers.CharField(max_length=150)
     password = serializers.CharField(write_only=True, min_length=6)
@@ -193,6 +200,7 @@ class ClinicaSerializer(serializers.ModelSerializer):
             return True
 
 
+# Recarrega o campo `idade` a partir da BD após criar/atualizar, porque é calculado/mantido no PostgreSQL.
 class PacienteSerializer(serializers.ModelSerializer):
     idade = serializers.IntegerField(read_only=True)
 
@@ -294,6 +302,7 @@ class EncomendaSerializer(serializers.ModelSerializer):
         )
 
 
+# Valida os parâmetros recebidos pela API antes de invocar a stored procedure `criar_encomenda_completa`.
 class CriarEncomendaCompletaSerializer(serializers.Serializer):
     id_medico = serializers.PrimaryKeyRelatedField(queryset=Medico.objects.all())
     id_paciente = serializers.PrimaryKeyRelatedField(queryset=Paciente.objects.all())
@@ -310,6 +319,7 @@ class CriarEncomendaCompletaSerializer(serializers.Serializer):
     descricao_trabalho = serializers.CharField(required=False, allow_blank=True, allow_null=True, default="")
 
 
+# Inclui as etapas do trabalho e obtém os dentes FDI associados através da função SQL `dentes_do_trabalho`.
 class TrabalhoSerializer(serializers.ModelSerializer):
     id_encomenda = serializers.PrimaryKeyRelatedField(source="encomenda", queryset=Encomenda.objects.all())
     id_tipo_trabalho = serializers.PrimaryKeyRelatedField(
@@ -425,6 +435,7 @@ class TrabalhoMaterialSerializer(serializers.ModelSerializer):
         )
 
 
+# Suporta upload multipart (guardado com UUID para evitar colisões) e aliases camelCase (`trabalhoId`, `downloadUrl`) para o frontend.
 class FicheiroSerializer(serializers.ModelSerializer):
     id = serializers.SerializerMethodField()
     trabalhoId = serializers.SerializerMethodField()
@@ -565,6 +576,7 @@ class HistoricoAlteracaoSerializer(serializers.ModelSerializer):
         )
 
 
+# Aceita `trabalhoId` e `visivelClinica` em camelCase além dos nomes nativos em snake_case da BD.
 class NotaTrabalhoSerializer(serializers.ModelSerializer):
     id = serializers.SerializerMethodField()
     trabalhoId = serializers.SerializerMethodField()

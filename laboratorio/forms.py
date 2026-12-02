@@ -1,3 +1,12 @@
+"""Formulários do portal web (app `laboratorio`).
+
+PARA A DEFESA
+- O mixin `W` aplica a classe CSS `form-control` a todos os campos, para os
+  formulários ficarem com o mesmo aspeto sem repetir código.
+- Há formulários para clínicas, médicos, pacientes, encomendas, trabalhos,
+  grupos de dentes, materiais e upload de ficheiros.
+"""
+
 from django import forms
 from . import models as m
 

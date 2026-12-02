@@ -144,6 +144,7 @@ def execute_script_in_tx(conn: psycopg.Connection, script_path: Path) -> None:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Define e interpreta os argumentos da linha de comandos."""
     parser = argparse.ArgumentParser(
         description="Aplica o esquema PostgreSQL do LabCD e executa verificação opcional."
     )
@@ -164,6 +165,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Ponto de entrada: lê configuração, aplica os scripts SQL e corre a verificação opcional."""
     args = parse_args(argv)
     env_vals = load_env_file(args.env_file) if args.env_file else {}
     db_url = env_vals.get("DATABASE_URL") or os.getenv("DATABASE_URL", "")
@@ -189,9 +191,11 @@ def main(argv: list[str] | None = None) -> int:
     with connect_pg(host, port, user, password, dbname, sslmode=sslmode) as conn:
         conn.add_notice_handler(lambda diag: print(f"[PG] {diag.message_primary}"))
 
+        # Aplica primeiro os scripts base (tabelas, funções, triggers, vistas e dados iniciais)
         for filename in BASE_SCRIPTS:
             execute_script_in_tx(conn, BASE_DIR / filename)
 
+        # Só aplica os scripts 06 e 07 se a tabela auth_user do Django já tiver sido criada
         with conn.cursor() as cur:
             cur.execute("SELECT to_regclass('public.auth_user');")
             has_auth_user = cur.fetchone()[0] is not None

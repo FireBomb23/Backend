@@ -1,3 +1,8 @@
+"""
+O que é: Roteamento de URLs da interface web clássica (`laboratorio`) servida com templates Django.
+Para a defesa: Liga os caminhos HTML do site público, painéis (admin, colaborador, cliente), encomendas, trabalhos e anexos às respetivas views.
+"""
+
 from django.urls import path
 from . import views as v
 

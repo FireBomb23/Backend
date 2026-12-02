@@ -3,8 +3,57 @@
 <head>
     <meta charset="UTF-8">
     <title>Aceder ao portal · Lab Catarina Domingos</title>
-    <style>*{box-sizing:border-box}body{margin:0;min-height:100vh;background:linear-gradient(135deg,#171b3e,#222849);display:grid;place-items:center;font:14px Arial,sans-serif;color:#20264d}.login{width:min(420px,calc(100% - 30px));background:white;border-radius:14px;padding:32px;box-shadow:0 20px 70px #080c2880}.brand{display:flex;align-items:center;gap:12px;font-size:12px;margin-bottom:28px}.logo{color:#edc915;font-size:30px}.brand small{display:block;color:#64708e;margin-top:3px}h1{font:30px Georgia,serif;margin:0 0 10px}.hint{color:#64708e;margin:0 0 22px}label{display:block;font-weight:bold;font-size:12px;margin:14px 0 7px}input{width:100%;padding:12px;border:1px solid #dce1ed;border-radius:8px;background:#eef3ff;font:inherit}.btn{width:100%;margin-top:24px;border:0;border-radius:8px;padding:12px;background:#edc915;color:#171b3e;font-weight:bold;cursor:pointer}.note{text-align:center;color:#64708e;font-size:12px;margin:20px 0 0}.error{background:#fde9eb;padding:10px;border-radius:6px;color:#922}</style>
+    <style>
+        * { box-sizing: border-box }
+        body {
+            margin: 0; min-height: 100vh;
+            background: linear-gradient(135deg, #171b3e, #222849);
+            display: grid; place-items: center;
+            font: 14px Arial, sans-serif; color: #20264d
+        }
+        .login {
+            width: min(420px, calc(100% - 30px)); background: white;
+            border-radius: 14px; padding: 32px; box-shadow: 0 20px 70px #080c2880
+        }
+        .brand { display: flex; align-items: center; gap: 12px; font-size: 12px; margin-bottom: 28px }
+        .logo { color: #edc915; font-size: 30px }
+        .brand small { display: block; color: #64708e; margin-top: 3px }
+        h1 { font: 30px Georgia, serif; margin: 0 0 10px }
+        .hint { color: #64708e; margin: 0 0 22px }
+        label { display: block; font-weight: bold; font-size: 12px; margin: 14px 0 7px }
+        input {
+            width: 100%; padding: 12px; border: 1px solid #dce1ed;
+            border-radius: 8px; background: #eef3ff; font: inherit
+        }
+        .btn {
+            width: 100%; margin-top: 24px; border: 0; border-radius: 8px; padding: 12px;
+            background: #edc915; color: #171b3e; font-weight: bold; cursor: pointer
+        }
+        .note { text-align: center; color: #64708e; font-size: 12px; margin: 20px 0 0 }
+        .error { background: #fde9eb; padding: 10px; border-radius: 6px; color: #922 }
+    </style>
 </head>
-<body><main class="login"><div class="brand"><span class="logo">◉</span><span><b>LAB CATARINA<br>DOMINGOS</b><small>Backoffice Lab CD</small></span></div><h1>Bem-vindo de volta</h1><p class="hint">Inicie sessão para aceder ao portal.</p>{% for msg in messages %}<div class="error">{{ msg }}</div>{% endfor %}<form method="POST">{% csrf_token %}<label>Email</label><input type="text" name="username" required autofocus><label>Palavra-passe</label><input type="password" name="password" required><button class="btn" type="submit">Entrar</button></form><p class="note">Acesso reservado a utilizadores autorizados</p></main>
+<body>
+    <main class="login">
+        <div class="brand">
+            <span class="logo">◉</span>
+            <span>
+                <b>LAB CATARINA<br>DOMINGOS</b>
+                <small>Backoffice Lab CD</small>
+            </span>
+        </div>
+        <h1>Bem-vindo de volta</h1>
+        <p class="hint">Inicie sessão para aceder ao portal.</p>
+        {% for msg in messages %}<div class="error">{{ msg }}</div>{% endfor %}
+        <form method="POST">
+            {% csrf_token %}
+            <label>Email</label>
+            <input type="text" name="username" required autofocus>
+            <label>Palavra-passe</label>
+            <input type="password" name="password" required>
+            <button class="btn" type="submit">Entrar</button>
+        </form>
+        <p class="note">Acesso reservado a utilizadores autorizados</p>
+    </main>
 </body>
 </html>

@@ -1,3 +1,8 @@
+"""
+O que é: ViewSets e endpoints REST principais da app `lab` (CRUDs, fluxo de produção, autenticação por Token e vistas SQL).
+Para a defesa: Centraliza o controlo de acessos por perfil (Staff Lab vs Clínica), envolve escritas em transações atómicas, traduz erros de triggers/procedures PostgreSQL em HTTP 400 e protege downloads contra path traversal.
+"""
+
 from __future__ import annotations
 
 from datetime import date
@@ -95,6 +100,7 @@ def _run_pg_call(fn):
         raise serializers.ValidationError({"detail": db_procedures.extract_pg_error(exc)}) from exc
 
 
+# Garante que o download nunca sai da pasta MEDIA_ROOT (proteção contra path traversal).
 def _safe_media_download(rel_path: str, filename: str | None = None):
     norm_path = db_procedures.normalize_media_path(rel_path)
     if not norm_path:
@@ -106,6 +112,7 @@ def _safe_media_download(rel_path: str, filename: str | None = None):
     return FileResponse(default_storage.open(norm_path, "rb"), as_attachment=True, filename=filename or candidate.name)
 
 
+# Base comum para ViewSets: autentica por Token/Sessão, envolve escritas em `transaction.atomic()` e converte erros SQL da BD em HTTP 400.
 class PgSafeModelViewSet(viewsets.ModelViewSet):
     authentication_classes = [TokenAuthentication, SessionAuthentication]
     permission_classes = [IsAuthenticated]
@@ -246,6 +253,7 @@ class PerfilUtilizadorViewSet(PgSafeModelViewSet):
     permission_classes = [IsAuthenticated, IsAdminLab]
 
 
+# Gestão de encomendas: clínicas só veem/criam para os seus médicos; criação completa e cancelamento delegam em stored procedures.
 class EncomendaViewSet(PgSafeModelViewSet):
     queryset = Encomenda.objects.select_related("medico", "medico__clinica", "paciente").all()
     serializer_class = EncomendaSerializer
@@ -274,6 +282,7 @@ class EncomendaViewSet(PgSafeModelViewSet):
         with transaction.atomic():
             serializer.save()
 
+    # Invoca `sp_criar_encomenda_completa` no PostgreSQL para criar encomenda, trabalho e etapas iniciais numa só chamada.
     @action(detail=False, methods=["post"], url_path="criar-completa")
     def criar_completa(self, request):
         if not (is_staff_lab(request.user) or is_cliente(request.user)):
@@ -330,6 +339,7 @@ class EncomendaViewSet(PgSafeModelViewSet):
         return Response(serializer.data)
 
 
+# Gestão de trabalhos e ações de produção (aceitar, avançar etapa, progresso, standby/retomar, atribuir e entregar).
 class TrabalhoViewSet(PgSafeModelViewSet):
     queryset = (
         Trabalho.objects.select_related("encomenda", "encomenda__medico", "tipo_trabalho", "cor", "colaborador_atual")
@@ -665,6 +675,7 @@ class HistoricoAlteracaoViewSet(viewsets.ReadOnlyModelViewSet):
         return qs.none()
 
 
+# Notas internas e de clínica: utilizadores de clínica só veem notas marcadas com `visivel_cliente=True`.
 class NotaTrabalhoViewSet(PgSafeModelViewSet):
     queryset = NotaTrabalho.objects.select_related("trabalho", "trabalho__encomenda__medico", "autor").all()
     serializer_class = NotaTrabalhoSerializer
@@ -724,6 +735,7 @@ class NotificacaoViewSet(PgSafeModelViewSet):
         return self.ler(request, pk)
 
 
+# Login clássico por username ou email: valida conta ativa, perfil configurado e devolve Token DRF.
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def login_view(request):
@@ -784,6 +796,7 @@ def _clinic_scope_or_403(user) -> int | None:
     raise PermissionDenied("Perfil sem acesso ao portal.")
 
 
+# Agrega indicadores do painel usando queries ORM e vistas SQL (`vw_encomendas_atrasadas`, `vw_producao_por_clinica`), filtrando por clínica quando aplicável.
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def dashboard_view(request):
@@ -823,6 +836,7 @@ def dashboard_view(request):
     )
 
 
+# Helper partilhado que consulta vistas SQL da BD aplicando filtro de clínica para utilizadores CLIENTE.
 def _encomenda_view_response(request, view_name: str):
     clinica_id = _clinic_scope_or_403(request.user)
     if clinica_id is not None:

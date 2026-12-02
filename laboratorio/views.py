@@ -1,3 +1,8 @@
+"""
+O que é: Views da interface web clássica (`laboratorio`) servida com templates Django (HTML).
+Para a defesa: Implementa os painéis de Admin, Colaborador e Cliente, o fluxo de produção (aceitar, assumir, avançar etapas, standby) e chamadas transacionais às stored procedures e vistas SQL do PostgreSQL.
+"""
+
 import os
 
 from django.conf import settings
@@ -23,12 +28,14 @@ def dictfetchall(cur):
     return [dict(zip(cols, row)) for row in cur.fetchall()]
 
 
+# Executa SQL direto (vistas e funções da BD) devolvendo dicionários prontos para os templates.
 def query(sql, params=None):
     with connection.cursor() as cur:
         cur.execute(sql, params or [])
         return dictfetchall(cur)
 
 
+# Limpa o stacktrace/CONTEXT de erros vindos de triggers/procedures PostgreSQL antes de os mostrar ao utilizador.
 def bd_erro(request, exc):
     msg = str(exc).split("\nCONTEXT")[0].replace("ERROR:", "").strip()
     messages.error(request, msg)
@@ -44,6 +51,7 @@ def _get_perfil(user):
 
 
 # ----------------------------------------------------------- autenticação
+# Autentica por username ou email (fallback) e redireciona para o painel correspondente ao perfil.
 def login_view(request):
     if request.user.is_authenticated:
         return redirect("dashboard")
@@ -150,6 +158,7 @@ def mensagens(request):
 
 
 # -------------------------------------------------------------- dashboards
+# Painel principal: redireciona colaboradores/clientes para o seu painel e carrega KPIs via vistas SQL para o admin.
 @login_required
 def dashboard(request):
     tipo, _, _ = _get_perfil(request.user)
@@ -220,6 +229,7 @@ def dashboard_cliente(request):
 
 
 # -------------------------------------------- fluxo de trabalho / perfis
+# Só administradores ou rececionistas podem validar pedidos de clientes e definir a data limite de entrega.
 @login_required
 @require_POST
 def trabalho_aceitar(request, pk):
@@ -259,6 +269,7 @@ def trabalho_assumir(request, pk):
     return redirect("trabalho_detail", pk=pk)
 
 
+# Avança o estado da etapa atual (passar a outro técnico, concluir a 100% ou colocar em Standby com justificação obrigatória).
 @login_required
 @require_POST
 def trabalho_finalizar_etapa(request, pk):
@@ -325,6 +336,7 @@ def nota_delete(request, pk):
     return redirect("trabalho_detail", pk=trabalho_id)
 
 
+# Cria pedido de cliente numa transação atómica usando `sp_criar_encomenda_completa` e `sp_associar_dentes`, deixando-o a aguardar aceitação.
 @login_required
 @require_POST
 def cliente_pedido_create(request):
@@ -526,6 +538,7 @@ def encomenda_update(request, pk):
     return render(request, "laboratorio/form.html", {"form": form, "titulo": f"Editar {obj}"})
 
 
+# Invoca a stored procedure `sp_cancelar_encomenda` dentro de uma transação atómica com motivo obrigatório.
 @login_required
 @require_POST
 def encomenda_cancelar(request, pk):
@@ -590,6 +603,7 @@ def trabalho_detail(request, pk):
         "upload_form": f.UploadForm()})
 
 
+# Chama `sp_avancar_etapa_trabalho` na BD para progredir o trabalho e recalcular a percentagem de conclusão.
 @login_required
 @require_POST
 def trabalho_avancar(request, pk):

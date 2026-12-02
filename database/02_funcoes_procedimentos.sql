@@ -1,6 +1,24 @@
 -- =============================================================================
--- LabCD - Funções e Procedimentos Armazenados (PL/pgSQL)
--- Ordem de execução: 2
+-- LabCD · Funções e procedimentos armazenados (PL/pgSQL)
+-- Ordem de execução: 2 de 7
+-- =============================================================================
+--
+-- O QUE É ESTE FICHEIRO
+--   Guarda na base de dados a lógica de negócio mais importante, para que
+--   funcione igual venha o pedido do Django, da app Flutter ou do psql.
+--
+-- PARA A DEFESA (o que convém saber dizer)
+--   * Função (fn_*) devolve um valor e pode ser usada dentro de um SELECT.
+--     Procedimento (sp_*) executa ações (INSERT/UPDATE) e é chamado com CALL.
+--   * sp_criar_encomenda_completa e sp_adicionar_trabalho criam sempre as mesmas
+--     etapas padrão: Digitalização → Desenho CAD → Fresagem → Acabamento.
+--     Isto espelha o fluxo CAD/CAM real do laboratório.
+--   * sp_avancar_etapa_trabalho é o coração do acompanhamento: conclui a
+--     próxima etapa pendente, recalcula a percentagem (etapas concluídas ÷
+--     total) e, quando todos os trabalhos acabam, fecha a encomenda.
+--   * Todos os procedimentos que recebem um id fazem RAISE EXCEPTION se o
+--     registo não existir, em vez de falharem em silêncio.
+--   * sp_associar_dentes impede o mesmo dente em dois grupos do mesmo trabalho.
 -- =============================================================================
 
 -- Função 1: Calcular automaticamente a idade do paciente com base na data de nascimento

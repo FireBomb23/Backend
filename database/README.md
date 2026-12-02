@@ -16,7 +16,7 @@ Pacote SQL consolidado, idempotente e validado em PostgreSQL 18 para o sistema L
 | — | `00_executar_base_psql.sql` | Meta-script `psql` para instalar os ficheiros `01` a `05` |
 | — | `00_executar_completo_psql.sql` | Meta-script `psql` para instalar os ficheiros `01` a `07` |
 | — | `setup_db.py` | CLI Python (`psycopg`) para criar BD, aplicar SQLs e correr testes |
-| — | `tests/test_database.sql` | Suite de testes `T1`–`T14` dentro de `BEGIN ... ROLLBACK` |
+| — | `tests/test_database.sql` | Suite de testes `T1`–`T15` dentro de `BEGIN ... ROLLBACK` |
 
 ## Opção 1: Executar com Python (`setup_db.py`)
 
@@ -61,7 +61,7 @@ Abra e execute os ficheiros na ordem exata de `01_tabelas.sql` até `05_insercoe
    ```powershell
    python manage.py migrate
    ```
-3. Reexecute o `setup_db.py` para aplicar `06_tabelas_django_auth.sql` e validar tudo (`T1`–`T14`):
+3. Reexecute o `setup_db.py` para aplicar `06_tabelas_django_auth.sql` e validar tudo (`T1`–`T15`):
    ```powershell
    python database/setup_db.py --host localhost --port 5432 --user postgres --password SUA_PASSWORD --db labcd --verify
    ```

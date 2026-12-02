@@ -1,23 +1,87 @@
+{# Painel principal (perfil Administrador), renderizado pela view `dashboard`.
+   Mostra encomendas por estado (`por_estado`), produção por clínica (`clinicas` via `vw_producao_por_clinica`),
+   encomendas em atraso (`atrasadas` via `vw_encomendas_atrasadas`) e trabalhos em curso (`em_curso` via `vw_trabalhos_producao`). #}
 {% extends "laboratorio/base.html" %}
 {% block content %}
 <h1>Painel</h1>
 <div class="grid">
-  <section><h2>Encomendas por estado</h2>
-    <table>{% for r in por_estado %}<tr><td>{{ r.estado }}</td><td>{{ r.total }}</td></tr>{% empty %}<tr><td>Sem dados</td></tr>{% endfor %}</table>
+  <section>
+    <h2>Encomendas por estado</h2>
+    <table>
+      {% for r in por_estado %}
+      <tr>
+        <td>{{ r.estado }}</td>
+        <td>{{ r.total }}</td>
+      </tr>
+      {% empty %}
+      <tr><td>Sem dados</td></tr>
+      {% endfor %}
+    </table>
   </section>
-  <section><h2>Produção por clínica</h2>
-    <table><tr><th>Clínica</th><th>Enc.</th><th>Trab.</th><th>Concl.</th></tr>
-    {% for r in clinicas %}<tr><td>{{ r.clinica }}</td><td>{{ r.total_encomendas }}</td><td>{{ r.total_trabalhos }}</td><td>{{ r.trabalhos_concluidos }}</td></tr>{% endfor %}</table>
+  <section>
+    <h2>Produção por clínica</h2>
+    <table>
+      <tr>
+        <th>Clínica</th>
+        <th>Enc.</th>
+        <th>Trab.</th>
+        <th>Concl.</th>
+      </tr>
+      {% for r in clinicas %}
+      <tr>
+        <td>{{ r.clinica }}</td>
+        <td>{{ r.total_encomendas }}</td>
+        <td>{{ r.total_trabalhos }}</td>
+        <td>{{ r.trabalhos_concluidos }}</td>
+      </tr>
+      {% endfor %}
+    </table>
   </section>
 </div>
-<section><h2>⚠ Encomendas em atraso</h2>
-  <table><tr><th>#</th><th>Paciente</th><th>Médico</th><th>Prevista</th><th>Dias</th></tr>
-  {% for r in atrasadas %}<tr><td><a href="{% url 'encomenda_detail' r.id_encomenda %}">{{ r.id_encomenda }}</a></td><td>{{ r.paciente }}</td><td>{{ r.medico }}</td><td>{{ r.data_prevista_entrega }}</td><td>{{ r.dias_atraso }}</td></tr>
-  {% empty %}<tr><td colspan="5">Nenhuma encomenda em atraso.</td></tr>{% endfor %}</table>
+<section>
+  <h2>⚠ Encomendas em atraso</h2>
+  <table>
+    <tr>
+      <th>#</th>
+      <th>Paciente</th>
+      <th>Médico</th>
+      <th>Prevista</th>
+      <th>Dias</th>
+    </tr>
+    {% for r in atrasadas %}
+    <tr>
+      <td><a href="{% url 'encomenda_detail' r.id_encomenda %}">{{ r.id_encomenda }}</a></td>
+      <td>{{ r.paciente }}</td>
+      <td>{{ r.medico }}</td>
+      <td>{{ r.data_prevista_entrega }}</td>
+      <td>{{ r.dias_atraso }}</td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="5">Nenhuma encomenda em atraso.</td></tr>
+    {% endfor %}
+  </table>
 </section>
-<section><h2>Trabalhos em curso</h2>
-  <table><tr><th>#</th><th>Tipo</th><th>Cor</th><th>Dentes</th><th>%</th></tr>
-  {% for r in em_curso %}<tr><td><a href="{% url 'trabalho_detail' r.id_trabalho %}">{{ r.id_trabalho }}</a></td><td>{{ r.tipo_trabalho }}</td><td>{{ r.codigo_cor|default:"-" }}</td><td>{{ r.dentes|default:"-" }}</td><td>{{ r.percentagem_conclusao }}%</td></tr>
-  {% empty %}<tr><td colspan="5">Sem trabalhos em curso.</td></tr>{% endfor %}</table>
+<section>
+  <h2>Trabalhos em curso</h2>
+  <table>
+    <tr>
+      <th>#</th>
+      <th>Tipo</th>
+      <th>Cor</th>
+      <th>Dentes</th>
+      <th>%</th>
+    </tr>
+    {% for r in em_curso %}
+    <tr>
+      <td><a href="{% url 'trabalho_detail' r.id_trabalho %}">{{ r.id_trabalho }}</a></td>
+      <td>{{ r.tipo_trabalho }}</td>
+      <td>{{ r.codigo_cor|default:"-" }}</td>
+      <td>{{ r.dentes|default:"-" }}</td>
+      <td>{{ r.percentagem_conclusao }}%</td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="5">Sem trabalhos em curso.</td></tr>
+    {% endfor %}
+  </table>
 </section>
 {% endblock %}

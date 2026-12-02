@@ -1,3 +1,16 @@
+"""Ponte entre o Django e os procedimentos/vistas do PostgreSQL.
+
+PARA A DEFESA
+- A lógica de negócio (criar encomenda, avançar etapa, associar dentes...) está
+  na base de dados (database/02_funcoes_procedimentos.sql). Aqui só a chamamos
+  com `CALL`, dentro de `transaction.atomic()`, para ficar tudo ou nada.
+- ALLOWED_VIEWS é uma lista fechada das vistas que se podem consultar; evita
+  que um pedido leia tabelas ou vistas arbitrárias.
+- `extract_pg_error` devolve só a mensagem do RAISE EXCEPTION do PostgreSQL, para
+  mostrar um erro legível ao utilizador em vez de um traceback.
+- `normalize_media_path` corrige caminhos guardados como URL (/media/...).
+"""
+
 from __future__ import annotations
 
 from datetime import date

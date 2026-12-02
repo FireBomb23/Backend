@@ -1,7 +1,18 @@
 -- =============================================================================
--- LabCD - Tabelas Auxiliares do Portal Web e Mobile
--- Ordem de execução: 7 (EXECUTAR APENAS APÓS `python manage.py migrate` e 01-06)
--- Não altera nenhuma das 20 tabelas base definidas em 01 e 06.
+-- LabCD · Tabelas de apoio ao portal web e à app móvel
+-- Ordem de execução: 7 de 7 (depois do migrate e dos scripts 01 a 06)
+-- Não altera as tabelas base criadas em 01 e 06.
+-- =============================================================================
+--
+-- PARA A DEFESA
+--   * São as tabelas que só existem por causa do portal: configuração da
+--     clínica, login rápido do médico, pedidos pós-entrega, mensagens,
+--     contactos do site, newsletter e recuperação de palavra-passe.
+--   * Login do médico: usa o número da Ordem dos Médicos Dentistas (OMD) + PIN.
+--   * Solicitações (conserto, reabertura, cancelamento) guardam o aceite dos
+--     termos e a versão dos mesmos, o que serve de prova legal.
+--   * Na recuperação de palavra-passe guardamos só o hash do código, nunca o
+--     código em claro, e ele expira (expira_em) e só vale uma vez (usado).
 -- =============================================================================
 
 -- 1. Estado e configurações de portal das clínicas

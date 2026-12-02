@@ -1,3 +1,15 @@
+"""Rotas principais do projeto.
+
+PARA A DEFESA
+- /admin/     → administração do Django.
+- /api/       → API REST da app `lab` (usada pela app Flutter e pelo frontend).
+- /api-auth/  → login da interface navegável do DRF.
+- /           → portal web server-side da app `laboratorio` (templates HTML).
+- /media/     → ficheiros enviados (ex.: STL e fotografias).
+- A app `api` existe no repositório, mas as suas rotas NÃO estão ligadas aqui.
+  Confirmar com o grupo se é código antigo antes da defesa.
+"""
+
 from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path, re_path

@@ -1,6 +1,23 @@
 -- =============================================================================
--- LabCD - Vistas (Views)
--- Ordem de execução: 4
+-- LabCD · Vistas (views)
+-- Ordem de execução: 4 de 7
+-- =============================================================================
+--
+-- O QUE É ESTE FICHEIRO
+--   Consultas prontas que juntam várias tabelas, para a API e os ecrãs não
+--   terem de repetir JOINs complicados.
+--
+-- PARA A DEFESA (o que convém saber dizer)
+--   * Uma vista não guarda dados: é uma consulta com nome, sempre atualizada.
+--   * vw_encomendas_detalhe     → encomenda com paciente, médico e clínica.
+--   * vw_trabalhos_producao     → painel de produção (tipo, cor, progresso).
+--   * vw_encomendas_atrasadas   → só o que passou da data prevista e ainda
+--                                 está aberto; calcula os dias de atraso.
+--   * vw_encomendas_resumo      → total de trabalhos e progresso médio, com a
+--                                 flag em_atraso usada nos dashboards.
+--   * vw_materiais_por_trabalho → consumo de material por trabalho.
+--   * vw_producao_por_clinica   → volume por clínica; usa LEFT JOIN para
+--                                 mostrar também clínicas sem encomendas.
 -- =============================================================================
 
 -- Vista 1: Resumo completo das Encomendas (com Médico, Clínica e Paciente)

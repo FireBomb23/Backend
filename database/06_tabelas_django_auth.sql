@@ -1,6 +1,15 @@
 -- =============================================================================
--- LabCD - Tabelas e Colunas Ligadas ao Django Auth (auth_user)
--- Ordem de execução: 6 (EXECUTAR APENAS APÓS `python manage.py migrate`)
+-- LabCD · Ligação ao sistema de utilizadores do Django (auth_user)
+-- Ordem de execução: 6 de 7 (só depois de `python manage.py migrate`)
+-- =============================================================================
+--
+-- PARA A DEFESA
+--   * O Django já traz a tabela auth_user (login e palavra-passe). Aqui só
+--     acrescentamos o perfil, para saber o que cada utilizador pode fazer.
+--   * Há três tipos: ADMIN, COLABORADOR (laboratório) e CLIENTE (clínica).
+--     O CHECK na coluna tipo_utilizador impede qualquer outro valor.
+--   * Por isso este script tem de correr depois do migrate: a chave
+--     estrangeira aponta para uma tabela que o Django é que cria.
 -- =============================================================================
 
 -- 1. Perfil de utilizador associado à tabela auth_user do Django

@@ -1,3 +1,8 @@
+"""
+O que é: Camada de integração (bridge) que adapta o schema PostgreSQL da app `lab` ao contrato JSON esperado pelo portal web e app mobile.
+Para a defesa: Implementa o endpoint `bootstrap`, login por OMD+PIN, recuperação de password com hash SHA-256, pedidos multi-item com stored procedures e solicitações pós-entrega.
+"""
+
 from __future__ import annotations
 
 import hashlib
@@ -91,6 +96,7 @@ def _parse_date_input(raw: Any) -> date | None:
     raise serializers.ValidationError("Formato de data inválido.")
 
 
+# Converte os estados da tabela `encomendas` da BD para os códigos esperados pelo portal frontend.
 def _encomenda_to_portal_status(enc: Encomenda) -> str:
     mapping = {
         "Pendente": "em_avaliacao",
@@ -137,6 +143,7 @@ def _serialize_portal_pedido(enc: Encomenda) -> dict[str, Any]:
     }
 
 
+# Serializa um trabalho para o portal; com `mask_for_clinic=True`, oculta etapas internas, técnico atribuído e esperas.
 def _serialize_portal_trabalho(trab: Trabalho, *, mask_for_clinic: bool) -> dict[str, Any]:
     etapas_list = list(trab.etapas.all().order_by("ordem", "id_etapa"))
     done_records = []
@@ -209,6 +216,7 @@ def _notificar_staff(mensagem: str, trabalho: Trabalho | None = None) -> None:
         Notificacao.objects.create(user=u, trabalho=trabalho, mensagem=mensagem)
 
 
+# Carrega todos os dados iniciais do portal numa só resposta, restringindo à clínica quando o utilizador é CLIENTE.
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def portal_bootstrap_view(request):
@@ -443,6 +451,7 @@ def portal_bootstrap_view(request):
     )
 
 
+# Autenticação rápida de médicos por cédula OMD (só dígitos) + PIN: liga o médico ao utilizador da clínica e emite Token.
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def omd_login_view(request):
@@ -479,6 +488,7 @@ def omd_login_view(request):
     return Response({"token": token.key, "user": AuthUserSerializer(user).data})
 
 
+# Recebe pedidos multi-item do portal, cria encomenda/trabalhos/dentes em transação atómica via stored procedures e gere aceitar/recusar.
 class PortalWorkRequestViewSet(viewsets.ViewSet):
     authentication_classes = [TokenAuthentication, SessionAuthentication]
 
@@ -676,6 +686,7 @@ class PortalWorkRequestViewSet(viewsets.ViewSet):
         return Response(_serialize_portal_pedido(enc))
 
 
+# Gere pedidos de conserto, reabertura (apenas após entrega) ou cancelamento, com decisão atómica pelo laboratório.
 class SolicitacaoViewSet(viewsets.ViewSet):
     authentication_classes = [TokenAuthentication, SessionAuthentication]
 
@@ -820,6 +831,7 @@ class SolicitacaoViewSet(viewsets.ViewSet):
         return Response(self._serialize(sol))
 
 
+# Mensagens entre clínica e laboratório, isoladas para que cada clínica só aceda às suas conversas.
 class MensagemViewSet(viewsets.ViewSet):
     authentication_classes = [TokenAuthentication, SessionAuthentication]
     permission_classes = [IsAuthenticated]
@@ -955,6 +967,7 @@ def public_newsletter_view(request):
     return Response({"detail": "Subscrição registada com sucesso."}, status=status.HTTP_201_CREATED)
 
 
+# Gera código de 6 caracteres (expira em 15 min), guarda apenas o hash SHA-256 na BD e envia por email sem expor se a conta existe.
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def password_reset_request_view(request):
@@ -985,6 +998,7 @@ def password_reset_request_view(request):
     )
 
 
+# Confirma o código via hash SHA-256 dentro da validade, atualiza a palavra-passe e invalida tokens de sessão anteriores.
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def password_reset_confirm_view(request):

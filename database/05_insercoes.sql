@@ -1,6 +1,13 @@
 -- =============================================================================
--- LabCD - Dados Iniciais Idempotentes (Seed)
--- Ordem de execução: 5
+-- LabCD · Dados iniciais (seed idempotente)
+-- Ordem de execução: 5 de 7
+-- =============================================================================
+--
+-- PARA A DEFESA
+--   * Carrega os catálogos que a aplicação precisa para funcionar: tipos de
+--     trabalho, materiais, cores e dentes FDI.
+--   * "Idempotente" quer dizer que pode ser corrido várias vezes sem duplicar
+--     dados: cada INSERT só acrescenta o que ainda não existe.
 -- =============================================================================
 
 -- 1. Tipos de Trabalho

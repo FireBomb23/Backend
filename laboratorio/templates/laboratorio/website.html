@@ -1,1 +1,70 @@
-<!doctype html><html lang="pt-PT"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lab Catarina Domingos · Prótese Dentária</title><style>*{box-sizing:border-box}body{margin:0;background:#171b3e;color:#f7f7fc;font:17px Arial,sans-serif}.head{padding:20px 4%;border-bottom:1px solid #30365e;display:flex;align-items:center}.logo{color:#edc915;font-size:38px;margin-right:14px}.head b{font-size:18px}.head small{display:block;color:#abb4d8;margin-top:4px}.head a{margin-left:auto;color:#fff}.wrap{max-width:1300px;margin:auto;padding:70px 4%}h1{font:clamp(42px,6vw,72px)/1.05 Georgia,serif;max-width:1050px;margin:0 0 24px}.lead{font-size:20px;line-height:1.55;color:#bac4e8;max-width:980px}.buttons{display:flex;gap:28px;align-items:center;margin:36px 0 44px}.btn{background:#edc915;color:#171b3e;border:0;border-radius:8px;padding:16px 24px;font-weight:bold}.link{color:#fff;border-bottom:1px solid #edc915;padding:12px 0}.diagram{padding:24px;border:1px solid #333a6e;border-radius:20px;background:#1d224b}.tag{float:right;border:1px solid #756318;border-radius:30px;padding:8px 14px;color:#edc915}.flow{margin-top:22px;display:flex;justify-content:space-around;align-items:center;padding:50px 10px;background:#121633;border:1px solid #3b4277;border-radius:15px;gap:10px}.flow span{display:grid;place-items:center;width:160px;height:120px;border:3px solid #505994;border-radius:24px;font-size:28px;font-weight:bold}.flow span:first-child{border-color:#edc915}.flow span:last-child{background:#edc915;color:#171b3e}.footnote{color:#b7c0e3;padding-top:18px}@media(max-width:650px){.wrap{padding-top:45px}.flow{flex-wrap:wrap;padding:20px}.flow span{width:42%;height:90px;font-size:21px}}</style></head><body><header class="head"><span class="logo">◉</span><div><b>LAB CATARINA DOMINGOS</b><small>Prótese Dentária</small></div><a href="{% url 'login' %}">☰ &nbsp; Aceder ao portal</a></header><main class="wrap"><h1>Prótese dentária para clínicas que exigem previsibilidade em cada prova.</h1><p class="lead">Produzimos prótese fixa, removível e goteiras com fluxo CAD/CAM e acabamento cerâmico manual. Cada caso segue rastreado por etapa no Portal da Clínica.</p><div class="buttons"><a class="btn" href="mailto:info@labcatarinadomingos.pt">Pedir orçamento</a><a class="link" href="#servicos">Explorar serviços →</a></div><section id="servicos" class="diagram"><b>Especificação clínica</b><span class="tag">Porto, Portugal</span><div class="flow"><span>STL</span><span>CAD</span><span>CAM</span><span>Prova</span></div><div class="footnote">Odontograma FDI 11–48 · Rastreio por etapa · Lote MDR 2017/745</div></section></main></body></html>
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Lab Catarina Domingos · Prótese Dentária</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; background: #171b3e; color: #f7f7fc; font: 17px Arial, sans-serif }
+    .head { padding: 20px 4%; border-bottom: 1px solid #30365e; display: flex; align-items: center }
+    .logo { color: #edc915; font-size: 38px; margin-right: 14px }
+    .head b { font-size: 18px }
+    .head small { display: block; color: #abb4d8; margin-top: 4px }
+    .head a { margin-left: auto; color: #fff }
+    .wrap { max-width: 1300px; margin: auto; padding: 70px 4% }
+    h1 { font: clamp(42px, 6vw, 72px)/1.05 Georgia, serif; max-width: 1050px; margin: 0 0 24px }
+    .lead { font-size: 20px; line-height: 1.55; color: #bac4e8; max-width: 980px }
+    .buttons { display: flex; gap: 28px; align-items: center; margin: 36px 0 44px }
+    .btn { background: #edc915; color: #171b3e; border: 0; border-radius: 8px; padding: 16px 24px; font-weight: bold }
+    .link { color: #fff; border-bottom: 1px solid #edc915; padding: 12px 0 }
+    .diagram { padding: 24px; border: 1px solid #333a6e; border-radius: 20px; background: #1d224b }
+    .tag { float: right; border: 1px solid #756318; border-radius: 30px; padding: 8px 14px; color: #edc915 }
+    .flow {
+      margin-top: 22px; display: flex; justify-content: space-around; align-items: center;
+      padding: 50px 10px; background: #121633; border: 1px solid #3b4277; border-radius: 15px; gap: 10px
+    }
+    .flow span {
+      display: grid; place-items: center; width: 160px; height: 120px;
+      border: 3px solid #505994; border-radius: 24px; font-size: 28px; font-weight: bold
+    }
+    .flow span:first-child { border-color: #edc915 }
+    .flow span:last-child { background: #edc915; color: #171b3e }
+    .footnote { color: #b7c0e3; padding-top: 18px }
+    @media (max-width: 650px) {
+      .wrap { padding-top: 45px }
+      .flow { flex-wrap: wrap; padding: 20px }
+      .flow span { width: 42%; height: 90px; font-size: 21px }
+    }
+  </style>
+</head>
+<body>
+  <header class="head">
+    <span class="logo">◉</span>
+    <div>
+      <b>LAB CATARINA DOMINGOS</b>
+      <small>Prótese Dentária</small>
+    </div>
+    <a href="{% url 'login' %}">☰ &nbsp; Aceder ao portal</a>
+  </header>
+  <main class="wrap">
+    <h1>Prótese dentária para clínicas que exigem previsibilidade em cada prova.</h1>
+    <p class="lead">Produzimos prótese fixa, removível e goteiras com fluxo CAD/CAM e acabamento cerâmico manual. Cada caso segue rastreado por etapa no Portal da Clínica.</p>
+    <div class="buttons">
+      <a class="btn" href="mailto:info@labcatarinadomingos.pt">Pedir orçamento</a>
+      <a class="link" href="#servicos">Explorar serviços →</a>
+    </div>
+    <section id="servicos" class="diagram">
+      <b>Especificação clínica</b>
+      <span class="tag">Porto, Portugal</span>
+      <div class="flow">
+        <span>STL</span>
+        <span>CAD</span>
+        <span>CAM</span>
+        <span>Prova</span>
+      </div>
+      <div class="footnote">Odontograma FDI 11–48 · Rastreio por etapa · Lote MDR 2017/745</div>
+    </section>
+  </main>
+</body>
+</html>

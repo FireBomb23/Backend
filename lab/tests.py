@@ -1,3 +1,13 @@
+"""
+Suite de testes da API REST (`lab`) integrada com o esquema PostgreSQL (01..07).
+
+Cobre autenticação por token (username, email e registo), triggers de base de
+dados (idade, datas e proteção contra eliminação), procedimentos armazenados
+(encomenda completa, associação de dentes FDI, avanço de etapas, cancelamento),
+upload/download de anexos, vistas analíticas, controlo de acessos (RBAC),
+comando `seed_demo` e a ponte de compatibilidade com os portais Web e Mobile.
+"""
+
 import io
 import re
 import shutil
@@ -35,8 +45,11 @@ from lab.models import (
 
 
 class LabApiTests(APITestCase):
+    """Testes de integração da app `lab` sobre PostgreSQL."""
+
     @classmethod
     def setUpClass(cls):
+        """Carrega os scripts SQL `01` a `07` na base de dados de teste."""
         db_dir = Path(settings.BASE_DIR).parent / "database"
         scripts = (
             "01_tabelas.sql",
@@ -53,6 +66,7 @@ class LabApiTests(APITestCase):
         super().setUpClass()
 
     def setUp(self):
+        """Cria diretório temporário de media, clínicas, médicos, paciente e clientes por perfil."""
         self.media_dir = tempfile.mkdtemp(prefix="labcd_lab_media_")
         self.addCleanup(shutil.rmtree, self.media_dir, True)
         override = override_settings(MEDIA_ROOT=self.media_dir)
@@ -143,6 +157,7 @@ class LabApiTests(APITestCase):
         self.cli2_client = self._auth_client("cli2_test", "secret123")
 
     def _auth_client(self, username: str, password: str) -> APIClient:
+        """Autentica um utilizador via API e devolve um `APIClient` com o respetivo token."""
         client = APIClient()
         res = client.post("/api/auth/login/", {"username": username, "password": password}, format="json")
         self.assertEqual(res.status_code, 200, res.data)
@@ -150,6 +165,7 @@ class LabApiTests(APITestCase):
         return client
 
     def test_auth_login_email_me_logout_and_register(self):
+        """Valida registo por admin, bloqueio a colaborador, login por email, `/me/` e logout."""
         reg = self.admin_client.post(
             "/api/auth/register/",
             {
@@ -189,6 +205,7 @@ class LabApiTests(APITestCase):
         self.assertEqual(anon.get("/api/auth/me/").status_code, 401)
 
     def test_clinica_medico_paciente_trigger_idade(self):
+        """Valida criação de clínica/médico/paciente e cálculo automático da idade via trigger."""
         res_cli = self.admin_client.post(
             "/api/clinicas/",
             {"nome": "Clínica Gama", "nif": "500555666", "morada": "Rua Gama", "email": "gama@clinica.pt"},
@@ -212,6 +229,7 @@ class LabApiTests(APITestCase):
         self.assertIsNotNone(res_pac.data["idade"])
 
     def test_encomenda_completa_triggers_dentes_etapas_e_delete_protegido(self):
+        """Valida criação completa, histórico, bloqueio de datas/dentes repetidos, etapas e proteção de DELETE."""
         res_enc = self.cli1_client.post(
             "/api/encomendas/criar-completa/",
             {
@@ -318,6 +336,7 @@ class LabApiTests(APITestCase):
         self.assertEqual(del_res.status_code, 400)
 
     def test_cancelar_encomenda(self):
+        """Valida que cancelar uma encomenda altera o estado da encomenda e dos seus trabalhos."""
         enc = self.admin_client.post(
             "/api/encomendas/criar-completa/",
             {
@@ -342,6 +361,7 @@ class LabApiTests(APITestCase):
         self.assertEqual(Trabalho.objects.get(pk=trab_id).estado, "Cancelado")
 
     def test_upload_download_ficheiros_e_fotografias(self):
+        """Valida upload e download autenticado de ficheiros STL e fotografias clínicas."""
         enc = self.admin_client.post(
             "/api/encomendas/criar-completa/",
             {
@@ -379,6 +399,7 @@ class LabApiTests(APITestCase):
         self.assertTrue(dl_photo.closed)
 
     def test_notas_notificacoes_vistas_dashboard_e_rbac(self):
+        """Valida visibilidade de notas, leitura de notificações, isolamento entre clínicas e acesso às vistas."""
         enc1 = self.admin_client.post(
             "/api/encomendas/criar-completa/",
             {
@@ -466,6 +487,7 @@ class LabApiTests(APITestCase):
         self.assertEqual(self.colab_client.get("/api/vistas/producao-por-clinica/").status_code, 200)
 
     def test_seed_demo_idempotent(self):
+        """Valida que correr `seed_demo` duas vezes não duplica registos na base de dados."""
         out1 = io.StringIO()
         out2 = io.StringIO()
         call_command("seed_demo", stdout=out1)
@@ -490,6 +512,7 @@ class LabApiTests(APITestCase):
         )
 
     def test_web_and_mobile_portal_bridge(self):
+        """Valida o fluxo completo da ponte Web/Mobile: login OMD, pedidos, STL, bootstrap, ações, mensagens e reset."""
         # 1. Login OMD
         MedicoAcessoOmd.objects.create(
             medico=self.medico1,

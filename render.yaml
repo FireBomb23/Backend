@@ -1,3 +1,5 @@
+# O que é: Manifesto Infrastructure-as-Code (Blueprint) do Render para provisionar a base de dados PostgreSQL e o serviço web Django.
+# Para a defesa: Mostra como o projeto é publicado na cloud com variáveis de ambiente, CORS para o GitHub Pages e arranque via Gunicorn.
 databases:
   - name: labcd-db
     databaseName: labcd

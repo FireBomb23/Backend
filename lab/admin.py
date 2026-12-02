@@ -1,3 +1,8 @@
+"""
+O que é: Registo e configuração de todos os modelos LabCD no painel administrativo nativo do Django (`/admin/`).
+Para a defesa: Permite à equipa gerir clínicas, médicos, encomendas, trabalhos e auditoria diretamente no backoffice, respeitando campos calculados e registos imutáveis.
+"""
+
 from django.contrib import admin
 
 from .models import (
@@ -37,6 +42,7 @@ class ClinicaAdmin(admin.ModelAdmin):
     search_fields = ("nome", "nif", "email")
 
 
+# Campo `idade` é calculado/mantido na BD, pelo que fica apenas de leitura no Admin.
 @admin.register(Paciente)
 class PacienteAdmin(admin.ModelAdmin):
     list_display = ("id_paciente", "nome", "data_nascimento", "idade", "genero", "contato")
@@ -137,6 +143,7 @@ class FotografiaAdmin(admin.ModelAdmin):
     list_display = ("id_fotografia", "trabalho", "caminho", "data_upload")
 
 
+# Registo de auditoria imutável: bloqueia criação, edição e eliminação manual no Admin para garantir rastreabilidade.
 @admin.register(HistoricoAlteracao)
 class HistoricoAlteracaoAdmin(admin.ModelAdmin):
     list_display = ("id_alteracao", "encomenda", "tipo_alteracao", "utilizador_responsavel", "data_alteracao")
@@ -178,6 +185,7 @@ class ClinicaConfigPortalAdmin(admin.ModelAdmin):
     list_filter = ("ativa", "validada")
 
 
+# Credenciais de acesso rápido por número da Ordem dos Médicos Dentistas (OMD) e PIN.
 @admin.register(MedicoAcessoOmd)
 class MedicoAcessoOmdAdmin(admin.ModelAdmin):
     list_display = ("id_acesso", "medico", "numero_ordem", "ativo")

@@ -1,3 +1,8 @@
+"""
+O que é: Roteamento de URLs da API principal (`lab`), combinando rotas REST automáticas, ponte do portal e vistas SQL.
+Para a defesa: Expõe os endpoints `/api/v2/...` (e aliases em inglês/português) para gestão de encomendas, trabalhos, autenticação e consultas agregadas da BD.
+"""
+
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
