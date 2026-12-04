@@ -52,13 +52,31 @@ class LabApiTests(APITestCase):
         """Carrega os scripts SQL `01` a `07` na base de dados de teste."""
         db_dir = Path(settings.BASE_DIR).parent / "database"
         scripts = (
-            "01_tabelas.sql",
-            "02_funcoes_procedimentos.sql",
-            "03_triggers.sql",
-            "04_vistas.sql",
-            "05_insercoes.sql",
-            "06_tabelas_django_auth.sql",
-            "07_tabelas_portal.sql",
+            "01a_tabelas_clinicas_pacientes_medicos.sql",
+            "01b_tabelas_catalogos_dentes.sql",
+            "01c_tabelas_encomendas_trabalhos.sql",
+            "01d_tabelas_grupos_dentes.sql",
+            "01e_tabelas_materiais_media.sql",
+            "01f_tabelas_auditoria.sql",
+            "02a_funcoes_pacientes_dentes.sql",
+            "02b_funcoes_encomendas.sql",
+            "02c_funcoes_producao.sql",
+            "02d_funcoes_etapas_cancelamento.sql",
+            "03a_trg_paciente_idade.sql",
+            "03b_trg_encomenda_datas.sql",
+            "03c_trg_encomenda_historico.sql",
+            "03d_trg_encomenda_no_delete.sql",
+            "04a_vw_producao_clinica.sql",
+            "04b_vw_encomendas.sql",
+            "04c_vw_producao_materiais.sql",
+            "04d_vw_encomendas_atrasadas.sql",
+            "05a_insercoes_tipos_trabalho.sql",
+            "05b_insercoes_materiais.sql",
+            "05c_insercoes_cores.sql",
+            "05d_insercoes_dentes_fdi.sql",
+            "06a_portal_auth_perfis_acesso.sql",
+            "06b_portal_auth_notas_notificacoes.sql",
+            "06c_portal_auth_solicitacoes_mensagens.sql",
         )
         with connection.cursor() as cur:
             for filename in scripts:

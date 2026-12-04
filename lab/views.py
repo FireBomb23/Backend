@@ -18,7 +18,7 @@ from django.http import FileResponse
 from rest_framework import serializers, status, viewsets
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework.authtoken.models import Token
-from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.decorators import action, api_view, authentication_classes, permission_classes
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -737,6 +737,7 @@ class NotificacaoViewSet(PgSafeModelViewSet):
 
 # Login clássico por username ou email: valida conta ativa, perfil configurado e devolve Token DRF.
 @api_view(["POST"])
+@authentication_classes([])
 @permission_classes([AllowAny])
 def login_view(request):
     username = str(request.data.get("username") or "").strip()

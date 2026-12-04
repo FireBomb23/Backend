@@ -83,6 +83,7 @@ if _database_url.startswith(("postgres://", "postgresql://")):
         "HOST": _parsed.hostname or "localhost",
         "PORT": str(_parsed.port or 5432),
         "CONN_MAX_AGE": 600,
+        "CONN_HEALTH_CHECKS": True,
     }
     if "sslmode" in _qs and _qs["sslmode"]:
         _db_cfg["OPTIONS"] = {"sslmode": _qs["sslmode"][0]}

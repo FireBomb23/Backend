@@ -6,6 +6,10 @@ set -o errexit
 pip install --upgrade pip
 pip install -r requirements.txt
 python manage.py migrate --noinput
-python database/setup_db.py
+if [ -f ../database/setup_db.py ]; then
+  python ../database/setup_db.py
+elif [ -f database/setup_db.py ]; then
+  python database/setup_db.py
+fi
 python manage.py seed_demo
 python manage.py collectstatic --noinput
