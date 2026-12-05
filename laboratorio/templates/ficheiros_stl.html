@@ -1,4 +1,3 @@
-```django
 {% extends "laboratorio/base.html" %}
 {% load lab_extras %}
 
@@ -7,43 +6,32 @@
 
 {% block content %}
 <section>
-    <h2>Modelos digitais recebidos</h2>
-    <table>
-        <thead>
-            <tr>
-                <th>Ficheiro</th>
-                <th>Trabalho</th>
-                <th>Tamanho</th>
-                <th>Data</th>
-                <th>Ação</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for f in ficheiros %}
-                <tr>
-                    <td>{{ f.nome }}</td>
-                    <td>
-                        <a href="{% url 'trabalho_detail' f.trabalho_id %}">
-                            #{{ f.trabalho_id }} · {{ f.trabalho.tipo_trabalho }}
-                        </a>
-                    </td>
-                    <td>—</td>
-                    <td>—</td>
-                    <td>
-                        <a class="btn secondary" href="{{ f.caminho|media_href }}">
-                            Abrir
-                        </a>
-                    </td>
-                </tr>
-            {% empty %}
-                <tr>
-                    <td colspan="5" class="empty">
-                        Sem ficheiros STL associados.
-                    </td>
-                </tr>
-            {% endfor %}
-        </tbody>
-    </table>
+  <h2>Modelos digitais recebidos</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Ficheiro</th>
+        <th>Trabalho</th>
+        <th>Tamanho</th>
+        <th>Data</th>
+        <th>Ação</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for f in ficheiros %}
+      <tr>
+        <td>{{ f.nome }}</td>
+        <td><a href="{% url 'trabalho_detail' f.trabalho_id %}">#{{ f.trabalho_id }} · {{ f.trabalho.tipo_trabalho }}</a></td>
+        <td>—</td>
+        <td>—</td>
+        <td><a class="btn secondary" href="{{ f.caminho|media_href }}">Abrir</a></td>
+      </tr>
+      {% empty %}
+      <tr>
+        <td colspan="5" class="empty">Sem ficheiros STL associados.</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
 </section>
 {% endblock %}
-```

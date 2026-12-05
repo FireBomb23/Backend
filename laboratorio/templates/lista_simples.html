@@ -1,12 +1,21 @@
+{# Listagem genérica usada pelas ListViews de Clínicas, Médicos, Pacientes e Materiais.
+   Recebe `titulo`, `novo` (nome da URL de criação), `campos` (colunas a mostrar) e `object_list` (registos). #}
 {% extends "laboratorio/base.html" %}
 {% load lab_extras %}
 {% block content %}
 <section>
   <h1>{{ titulo }} <a class="btn" style="float:right" href="{% url novo %}">+ Novo</a></h1>
   <table>
-    <tr>{% for c in campos %}<th>{{ c|capfirst }}</th>{% endfor %}</tr>
-    {% for o in object_list %}<tr>{% for c in campos %}<td>{{ o|attr:c|default:"-" }}</td>{% endfor %}</tr>
-    {% empty %}<tr><td>Sem registos.</td></tr>{% endfor %}
+    <tr>
+      {% for c in campos %}<th>{{ c|capfirst }}</th>{% endfor %}
+    </tr>
+    {% for o in object_list %}
+    <tr>
+      {% for c in campos %}<td>{{ o|attr:c|default:"-" }}</td>{% endfor %}
+    </tr>
+    {% empty %}
+    <tr><td>Sem registos.</td></tr>
+    {% endfor %}
   </table>
 </section>
 {% endblock %}
