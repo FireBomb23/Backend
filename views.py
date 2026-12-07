@@ -37,7 +37,7 @@ from .models import (
     WorkRequest,
     WorkType,
 )
-from .permissions import (
+from .lab.permissions import (
     IsLabOrReadOnly,
     IsLabUser,
     get_profile,

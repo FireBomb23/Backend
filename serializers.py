@@ -5,7 +5,7 @@ from .models import (
     Material, Request, Notification, Note, Message, StlFile, UserProfile,
     ContactInquiry, NewsletterSubscription,
 )
-from .permissions import is_clinic_user, resolve_actor_id
+from .lab.permissions import is_clinic_user, resolve_actor_id
 
 
 class UserSerializer(serializers.ModelSerializer):
