@@ -22,7 +22,7 @@ from django.utils.dateparse import parse_date, parse_datetime
 from rest_framework import serializers, status, viewsets
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework.authtoken.models import Token
-from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.decorators import action, api_view, authentication_classes, permission_classes
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -453,6 +453,7 @@ def portal_bootstrap_view(request):
 
 # Autenticação rápida de médicos por cédula OMD (só dígitos) + PIN: liga o médico ao utilizador da clínica e emite Token.
 @api_view(["POST"])
+@authentication_classes([])
 @permission_classes([AllowAny])
 def omd_login_view(request):
     number = "".join(c for c in str(request.data.get("omd", "")) if c.isdigit())
@@ -910,6 +911,7 @@ class MensagemViewSet(viewsets.ViewSet):
 
 
 @api_view(["POST"])
+@authentication_classes([])
 @permission_classes([AllowAny])
 def public_contact_view(request):
     nome = str(request.data.get("nome") or "").strip()
@@ -947,6 +949,7 @@ def public_contact_view(request):
 
 
 @api_view(["POST"])
+@authentication_classes([])
 @permission_classes([AllowAny])
 def public_newsletter_view(request):
     email = str(request.data.get("email") or "").strip().lower()
@@ -969,6 +972,7 @@ def public_newsletter_view(request):
 
 # Gera código de 6 caracteres (expira em 15 min), guarda apenas o hash SHA-256 na BD e envia por email sem expor se a conta existe.
 @api_view(["POST"])
+@authentication_classes([])
 @permission_classes([AllowAny])
 def password_reset_request_view(request):
     email = str(request.data.get("email") or "").strip().lower()
@@ -1000,6 +1004,7 @@ def password_reset_request_view(request):
 
 # Confirma o código via hash SHA-256 dentro da validade, atualiza a palavra-passe e invalida tokens de sessão anteriores.
 @api_view(["POST"])
+@authentication_classes([])
 @permission_classes([AllowAny])
 def password_reset_confirm_view(request):
     email = str(request.data.get("email") or "").strip().lower()
