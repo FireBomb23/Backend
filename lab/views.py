@@ -1,909 +1,669 @@
 """
-O que é: ViewSets e endpoints REST principais da app `lab` (CRUDs, fluxo de produção, autenticação por Token e vistas SQL).
-Para a defesa: Centraliza o controlo de acessos por perfil (Staff Lab vs Clínica), envolve escritas em transações atómicas, traduz erros de triggers/procedures PostgreSQL em HTTP 400 e protege downloads contra path traversal.
+Views da API REST (`lab`) usando exclusivamente `@api_view` + `serializers.Serializer`
++ `lab/basededados.py` (ABD Aula 12 — sem `ModelViewSet` nem modelos ORM).
 """
 
 from __future__ import annotations
 
-from datetime import date
+import os
 from pathlib import Path
 
 from django.conf import settings
-from django.contrib.auth import authenticate, logout
-from django.contrib.auth.models import User
+from django.contrib.auth import authenticate, get_user_model
 from django.core.files.storage import default_storage
-from django.db import DataError, IntegrityError, InternalError, ProgrammingError, transaction
-from django.db.models import Q
+from django.db import DatabaseError
 from django.http import FileResponse
-from rest_framework import serializers, status, viewsets
-from rest_framework.authentication import SessionAuthentication, TokenAuthentication
+from django.utils import timezone
+from rest_framework import status
 from rest_framework.authtoken.models import Token
-from rest_framework.decorators import action, api_view, authentication_classes, permission_classes
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.decorators import api_view, parser_classes, permission_classes
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from . import db_procedures
-from .models import (
-    Clinica,
-    ClinicaConfigPortal,
-    Cor,
-    Dente,
-    Encomenda,
-    EtapaEncomenda,
-    EtapaTrabalho,
-    Ficheiro,
-    Fotografia,
-    GrupoDentes,
-    HistoricoAlteracao,
-    Material,
-    Medico,
-    NotaTrabalho,
-    Notificacao,
-    Paciente,
-    PerfilUtilizador,
-    TipoTrabalho,
-    Trabalho,
-    TrabalhoMaterial,
-)
-from .permissions import (
-    IsAdminLab,
-    IsStaffLab,
-    IsStaffLabOrReadOnly,
-    get_perfil,
-    is_cliente,
-    is_staff_lab,
-)
+from . import basededados, permissions as perms
+from .portal_bridge import _session_payload, _trabalho_portal
 from .serializers import (
-    AssociarDentesSerializer,
-    AuthUserSerializer,
     ClinicaSerializer,
-    CorSerializer,
-    CriarEncomendaCompletaSerializer,
-    DenteSerializer,
-    EncomendaSerializer,
-    EtapaEncomendaSerializer,
-    EtapaTrabalhoSerializer,
-    FicheiroSerializer,
-    FotografiaSerializer,
-    GrupoDentesSerializer,
-    HistoricoAlteracaoSerializer,
+    EncomendaCompletaInputSerializer,
     MaterialSerializer,
     MedicoSerializer,
     NotaTrabalhoSerializer,
-    NotificacaoSerializer,
     PacienteSerializer,
-    PerfilUtilizadorSerializer,
-    RegistarUtilizadorSerializer,
-    TipoTrabalhoSerializer,
-    TrabalhoMaterialSerializer,
-    TrabalhoSerializer,
 )
 
+User = get_user_model()
+MAX_UPLOAD_BYTES = 100 * 1024 * 1024  # 100 MB
 
-def _is_pg_validation_error(exc: Exception) -> bool:
-    """Identifica erros de constraints ou RAISE EXCEPTION (SQLSTATE P0001) do PostgreSQL."""
-    if isinstance(exc, (DataError, IntegrityError, InternalError)):
-        return True
-    if isinstance(exc, ProgrammingError):
-        return getattr(getattr(exc, "__cause__", None), "sqlstate", None) == "P0001"
-    return False
 
+def _save_uploaded_file(uploaded_file, subdir: str) -> str:
+    safe_name = os.path.basename(uploaded_file.name)
+    rel_path = f"{subdir}/{timezone.now().strftime('%Y%m%d_%H%M%S')}_{safe_name}"
+    saved = default_storage.save(rel_path, uploaded_file)
+    return basededados.normalize_media_path(saved)
 
-def _run_pg_call(fn):
-    """Executa operação PostgreSQL convertendo erros de trigger/SP em HTTP 400."""
-    try:
-        return fn()
-    except (DataError, IntegrityError, InternalError, ProgrammingError) as exc:
-        if not _is_pg_validation_error(exc):
-            raise
-        raise serializers.ValidationError({"detail": db_procedures.extract_pg_error(exc)}) from exc
 
+# ---------------------------------------------------------------------------
+# Autenticação e Sessão
+# ---------------------------------------------------------------------------
 
-# Garante que o download nunca sai da pasta MEDIA_ROOT (proteção contra path traversal).
-def _safe_media_download(rel_path: str, filename: str | None = None):
-    norm_path = db_procedures.normalize_media_path(rel_path)
-    if not norm_path:
-        return Response({"detail": "Ficheiro não encontrado."}, status=status.HTTP_404_NOT_FOUND)
-    base_root = Path(getattr(default_storage, "location", settings.MEDIA_ROOT)).resolve()
-    candidate = (base_root / norm_path).resolve()
-    if not candidate.is_relative_to(base_root) or not default_storage.exists(norm_path):
-        return Response({"detail": "Ficheiro não encontrado."}, status=status.HTTP_404_NOT_FOUND)
-    return FileResponse(default_storage.open(norm_path, "rb"), as_attachment=True, filename=filename or candidate.name)
-
-
-# Base comum para ViewSets: autentica por Token/Sessão, envolve escritas em `transaction.atomic()` e converte erros SQL da BD em HTTP 400.
-class PgSafeModelViewSet(viewsets.ModelViewSet):
-    authentication_classes = [TokenAuthentication, SessionAuthentication]
-    permission_classes = [IsAuthenticated]
-
-    def handle_exception(self, exc):
-        if _is_pg_validation_error(exc):
-            return Response({"detail": db_procedures.extract_pg_error(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        return super().handle_exception(exc)
-
-    def perform_create(self, serializer):
-        with transaction.atomic():
-            serializer.save()
-
-    def perform_update(self, serializer):
-        with transaction.atomic():
-            serializer.save()
-
-    def perform_destroy(self, instance):
-        with transaction.atomic():
-            instance.delete()
-
-
-def _notificar_clinica(clinica_id: int, mensagem: str, trabalho: Trabalho | None = None) -> None:
-    users = User.objects.filter(
-        is_active=True,
-        perfil__tipo_utilizador="CLIENTE",
-        perfil__clinica_id=clinica_id,
-    )
-    for u in users:
-        Notificacao.objects.create(user=u, trabalho=trabalho, mensagem=mensagem)
-
-
-class ClinicaViewSet(PgSafeModelViewSet):
-    queryset = Clinica.objects.select_related("config_portal").all()
-    serializer_class = ClinicaSerializer
-    permission_classes = [IsAuthenticated, IsStaffLabOrReadOnly]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        if is_staff_lab(self.request.user):
-            return qs
-        if is_cliente(self.request.user):
-            return qs.filter(id_clinica=get_perfil(self.request.user).clinica_id)
-        return qs.none()
-
-    def perform_create(self, serializer):
-        with transaction.atomic():
-            clinica = serializer.save()
-            ClinicaConfigPortal.objects.get_or_create(clinica=clinica)
-
-    def perform_update(self, serializer):
-        with transaction.atomic():
-            clinica = serializer.save()
-            data = self.request.data
-            if any(k in data for k in ("ativa", "validada", "faturacao")):
-                cfg, _ = ClinicaConfigPortal.objects.get_or_create(clinica=clinica)
-                changed = []
-                if "ativa" in data:
-                    cfg.ativa = bool(data["ativa"])
-                    changed.append("ativa")
-                if "validada" in data:
-                    cfg.validada = bool(data["validada"])
-                    changed.append("validada")
-                if "faturacao" in data:
-                    cfg.faturacao = str(data["faturacao"])
-                    changed.append("faturacao")
-                if changed:
-                    cfg.save(update_fields=changed)
-
-
-class MedicoViewSet(PgSafeModelViewSet):
-    queryset = Medico.objects.select_related("clinica").all()
-    serializer_class = MedicoSerializer
-    permission_classes = [IsAuthenticated, IsStaffLabOrReadOnly]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        if is_staff_lab(self.request.user):
-            return qs
-        if is_cliente(self.request.user):
-            return qs.filter(clinica_id=get_perfil(self.request.user).clinica_id)
-        return qs.none()
-
-
-class PacienteViewSet(PgSafeModelViewSet):
-    queryset = Paciente.objects.all()
-    serializer_class = PacienteSerializer
-
-    def get_permissions(self):
-        if self.action in {"update", "partial_update", "destroy"}:
-            return [IsAuthenticated(), IsStaffLab()]
-        return [IsAuthenticated()]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        if is_staff_lab(self.request.user):
-            return qs
-        if is_cliente(self.request.user):
-            clinica_id = get_perfil(self.request.user).clinica_id
-            return qs.filter(
-                Q(encomendas__medico__clinica_id=clinica_id) | Q(encomendas__isnull=True)
-            ).distinct()
-        return qs.none()
-
-    def create(self, request, *args, **kwargs):
-        if not (is_staff_lab(request.user) or is_cliente(request.user)):
-            raise PermissionDenied("Sem permissão para registar pacientes.")
-        return super().create(request, *args, **kwargs)
-
-
-class TipoTrabalhoViewSet(PgSafeModelViewSet):
-    queryset = TipoTrabalho.objects.all()
-    serializer_class = TipoTrabalhoSerializer
-    permission_classes = [IsAuthenticated, IsStaffLabOrReadOnly]
-
-
-class MaterialViewSet(PgSafeModelViewSet):
-    queryset = Material.objects.all()
-    serializer_class = MaterialSerializer
-    permission_classes = [IsAuthenticated, IsStaffLabOrReadOnly]
-
-
-class CorViewSet(PgSafeModelViewSet):
-    queryset = Cor.objects.all()
-    serializer_class = CorSerializer
-    permission_classes = [IsAuthenticated, IsStaffLabOrReadOnly]
-
-
-class DenteViewSet(PgSafeModelViewSet):
-    queryset = Dente.objects.all()
-    serializer_class = DenteSerializer
-    permission_classes = [IsAuthenticated, IsStaffLabOrReadOnly]
-
-
-class PerfilUtilizadorViewSet(PgSafeModelViewSet):
-    queryset = PerfilUtilizador.objects.select_related("user", "clinica", "medico").all()
-    serializer_class = PerfilUtilizadorSerializer
-    permission_classes = [IsAuthenticated, IsAdminLab]
-
-
-# Gestão de encomendas: clínicas só veem/criam para os seus médicos; criação completa e cancelamento delegam em stored procedures.
-class EncomendaViewSet(PgSafeModelViewSet):
-    queryset = Encomenda.objects.select_related("medico", "medico__clinica", "paciente").all()
-    serializer_class = EncomendaSerializer
-
-    def get_permissions(self):
-        if self.action in {"update", "partial_update", "destroy", "cancelar"}:
-            return [IsAuthenticated(), IsStaffLab()]
-        return [IsAuthenticated()]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        if is_staff_lab(self.request.user):
-            return qs
-        if is_cliente(self.request.user):
-            return qs.filter(medico__clinica_id=get_perfil(self.request.user).clinica_id)
-        return qs.none()
-
-    def perform_create(self, serializer):
-        user = self.request.user
-        if not (is_staff_lab(user) or is_cliente(user)):
-            raise PermissionDenied("Sem permissão para criar encomendas.")
-        if is_cliente(user):
-            clinica_id = get_perfil(user).clinica_id
-            if serializer.validated_data["medico"].clinica_id != clinica_id:
-                raise PermissionDenied("O médico selecionado não pertence à sua clínica.")
-        with transaction.atomic():
-            serializer.save()
-
-    # Invoca `sp_criar_encomenda_completa` no PostgreSQL para criar encomenda, trabalho e etapas iniciais numa só chamada.
-    @action(detail=False, methods=["post"], url_path="criar-completa")
-    def criar_completa(self, request):
-        if not (is_staff_lab(request.user) or is_cliente(request.user)):
-            raise PermissionDenied("Sem permissão para criar encomendas.")
-
-        ser = CriarEncomendaCompletaSerializer(data=request.data)
-        ser.is_valid(raise_exception=True)
-        vd = ser.validated_data
-
-        if is_cliente(request.user):
-            clinica_id = get_perfil(request.user).clinica_id
-            if vd["id_medico"].clinica_id != clinica_id:
-                raise PermissionDenied("O médico selecionado não pertence à sua clínica.")
-
-        enc_id, trab_id = _run_pg_call(
-            lambda: db_procedures.criar_encomenda_completa(
-                id_medico=vd["id_medico"].id_medico,
-                id_paciente=vd["id_paciente"].id_paciente,
-                data_prevista=vd.get("data_prevista_entrega"),
-                obs=vd.get("observacoes"),
-                info_clinica=vd.get("informacoes_clinicas"),
-                id_tipo_trabalho=vd["id_tipo_trabalho"].id_tipo_trabalho,
-                id_cor=vd["id_cor"].id_cor if vd.get("id_cor") else None,
-                desc_trabalho=vd.get("descricao_trabalho") or "",
-            )
-        )
-
-        encomenda = Encomenda.objects.get(pk=enc_id)
-        trabalho = Trabalho.objects.get(pk=trab_id)
-        return Response(
-            {
-                "encomenda": EncomendaSerializer(encomenda, context={"request": request}).data,
-                "trabalho": TrabalhoSerializer(trabalho, context={"request": request}).data,
-                "etapas_encomenda": EtapaEncomendaSerializer(encomenda.etapas.all(), many=True).data,
-                "etapas_trabalho": EtapaTrabalhoSerializer(trabalho.etapas.all(), many=True).data,
-            },
-            status=status.HTTP_201_CREATED,
-        )
-
-    @action(detail=True, methods=["post"])
-    def cancelar(self, request, pk=None):
-        obj = self.get_object()
-        motivo = str(request.data.get("motivo") or "").strip()
-        if not motivo:
-            return Response({"motivo": ["Indique o motivo do cancelamento."]}, status=status.HTTP_400_BAD_REQUEST)
-        _run_pg_call(lambda: db_procedures.cancelar_encomenda(obj.id_encomenda, motivo))
-        obj.refresh_from_db()
-        return Response(EncomendaSerializer(obj, context={"request": request}).data)
-
-    @action(detail=True, methods=["get"])
-    def historico(self, request, pk=None):
-        obj = self.get_object()
-        serializer = HistoricoAlteracaoSerializer(obj.historico.all(), many=True)
-        return Response(serializer.data)
-
-
-# Gestão de trabalhos e ações de produção (aceitar, avançar etapa, progresso, standby/retomar, atribuir e entregar).
-class TrabalhoViewSet(PgSafeModelViewSet):
-    queryset = (
-        Trabalho.objects.select_related("encomenda", "encomenda__medico", "tipo_trabalho", "cor", "colaborador_atual")
-        .prefetch_related("etapas")
-        .all()
-    )
-    serializer_class = TrabalhoSerializer
-
-    def get_permissions(self):
-        if self.action in {"list", "retrieve", "dentes"}:
-            return [IsAuthenticated()]
-        return [IsAuthenticated(), IsStaffLab()]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        if is_staff_lab(self.request.user):
-            return qs
-        if is_cliente(self.request.user):
-            return qs.filter(encomenda__medico__clinica_id=get_perfil(self.request.user).clinica_id)
-        return qs.none()
-
-    @action(detail=True, methods=["post"])
-    def aceitar(self, request, pk=None):
-        obj = self.get_object()
-        obj.aceite = True
-        update_fields = ["aceite"]
-        if "data_limite" in request.data:
-            obj.data_limite = request.data.get("data_limite") or None
-            update_fields.append("data_limite")
-        if "colaborador_atual_id" in request.data:
-            col_id = request.data.get("colaborador_atual_id")
-            if col_id is not None:
-                col = User.objects.filter(pk=col_id).first()
-                if not col:
-                    return Response({"colaborador_atual_id": ["Colaborador inválido."]}, status=400)
-                obj.colaborador_atual = col
-            else:
-                obj.colaborador_atual = None
-            update_fields.append("colaborador_atual")
-        with transaction.atomic():
-            obj.save(update_fields=update_fields)
-        return Response(self.get_serializer(obj).data)
-
-    @action(detail=True, methods=["post"], url_path="avancar-etapa")
-    def avancar_etapa(self, request, pk=None):
-        obj = self.get_object()
-        _run_pg_call(lambda: db_procedures.avancar_etapa_trabalho(obj.id_trabalho))
-        obj.refresh_from_db()
-        obj.encomenda.refresh_from_db()
-        return Response(
-            {
-                "trabalho": self.get_serializer(obj).data,
-                "encomenda_estado": obj.encomenda.estado,
-            }
-        )
-
-    @action(detail=True, methods=["post"])
-    def progresso(self, request, pk=None):
-        obj = self.get_object()
-        raw_perc = request.data.get("percentagem", request.data.get("percentagem_conclusao"))
-        try:
-            percentagem = int(raw_perc)
-        except (TypeError, ValueError):
-            return Response({"percentagem": ["Indique um valor inteiro entre 0 e 100."]}, status=400)
-        if not 0 <= percentagem <= 100:
-            return Response({"percentagem": ["A percentagem tem de estar entre 0 e 100."]}, status=400)
-        _run_pg_call(lambda: db_procedures.atualizar_progresso_trabalho(obj.id_trabalho, percentagem))
-        obj.refresh_from_db()
-        return Response(self.get_serializer(obj).data)
-
-    @action(detail=True, methods=["post"])
-    def standby(self, request, pk=None):
-        obj = self.get_object()
-        motivo = str(request.data.get("motivo_standby") or request.data.get("motivo") or "").strip()
-        if not motivo:
-            return Response({"motivo_standby": ["Indique o motivo de standby."]}, status=400)
-        obj.estado = "Standby"
-        obj.motivo_standby = motivo
-        with transaction.atomic():
-            obj.save(update_fields=["estado", "motivo_standby"])
-        return Response(self.get_serializer(obj).data)
-
-    @action(detail=True, methods=["post"])
-    def retomar(self, request, pk=None):
-        obj = self.get_object()
-        obj.estado = "Em Curso"
-        obj.motivo_standby = None
-        with transaction.atomic():
-            obj.save(update_fields=["estado", "motivo_standby"])
-        return Response(self.get_serializer(obj).data)
-
-    @action(detail=True, methods=["post"])
-    def atribuir(self, request, pk=None):
-        obj = self.get_object()
-        col_id = request.data.get("colaborador_atual_id")
-        if col_id is not None:
-            col = User.objects.filter(pk=col_id).first()
-            if not col:
-                return Response({"colaborador_atual_id": ["Colaborador inválido."]}, status=400)
-            obj.colaborador_atual = col
-        else:
-            obj.colaborador_atual = None
-        with transaction.atomic():
-            obj.save(update_fields=["colaborador_atual"])
-        return Response(self.get_serializer(obj).data)
-
-    @action(detail=True, methods=["get"])
-    def dentes(self, request, pk=None):
-        obj = self.get_object()
-        return Response(
-            {
-                "id_trabalho": obj.id_trabalho,
-                "dentes": db_procedures.dentes_do_trabalho(obj.id_trabalho),
-            }
-        )
-
-    @action(detail=True, methods=["post"])
-    def advance(self, request, pk=None):
-        obj = self.get_object()
-        if "atribuidoA" in request.data:
-            raw_assigned = request.data.get("atribuidoA")
-            if raw_assigned is None or str(raw_assigned).strip() == "":
-                obj.colaborador_atual = None
-                obj.save(update_fields=["colaborador_atual"])
-            else:
-                try:
-                    col = User.objects.filter(pk=int(raw_assigned)).first()
-                except (TypeError, ValueError):
-                    return Response({"atribuidoA": ["Colaborador inválido."]}, status=400)
-                if not col:
-                    return Response({"atribuidoA": ["Colaborador inválido."]}, status=400)
-                obj.colaborador_atual = col
-                obj.save(update_fields=["colaborador_atual"])
-
-        _run_pg_call(lambda: db_procedures.avancar_etapa_trabalho(obj.id_trabalho))
-        obj.refresh_from_db()
-        obj.encomenda.refresh_from_db()
-        if obj.estado == "Concluído":
-            _notificar_clinica(
-                obj.encomenda.medico.clinica_id,
-                f"Trabalho PED-{obj.encomenda_id:04d}-T{obj.id_trabalho} foi concluído pelo laboratório.",
-                trabalho=obj,
-            )
-        return Response(
-            {
-                "trabalho": self.get_serializer(obj).data,
-                "encomenda_estado": obj.encomenda.estado,
-            }
-        )
-
-    @action(detail=True, methods=["post"])
-    def assign(self, request, pk=None):
-        obj = self.get_object()
-        raw_col = (
-            request.data.get("colaboradorId")
-            if "colaboradorId" in request.data
-            else request.data.get("atribuidoA", request.data.get("colaborador_atual_id"))
-        )
-        if raw_col is None or str(raw_col).strip() == "":
-            obj.colaborador_atual = None
-        else:
-            try:
-                col = User.objects.filter(pk=int(raw_col)).first()
-            except (TypeError, ValueError):
-                return Response({"colaboradorId": ["Colaborador inválido."]}, status=400)
-            if not col:
-                return Response({"colaboradorId": ["Colaborador inválido."]}, status=400)
-            obj.colaborador_atual = col
-        with transaction.atomic():
-            obj.save(update_fields=["colaborador_atual"])
-        return Response(self.get_serializer(obj).data)
-
-    @action(detail=True, methods=["post"])
-    def hold(self, request, pk=None):
-        return self.standby(request, pk=pk)
-
-    @action(detail=True, methods=["post"])
-    def resume(self, request, pk=None):
-        return self.retomar(request, pk=pk)
-
-    @action(detail=True, methods=["post"])
-    def deliver(self, request, pk=None):
-        obj = self.get_object()
-        with transaction.atomic():
-            obj.estado = "Entregue"
-            obj.percentagem_conclusao = 100
-            obj.data_conclusao = date.today()
-            obj.save(update_fields=["estado", "percentagem_conclusao", "data_conclusao"])
-
-            enc = obj.encomenda
-            if not enc.trabalhos.exclude(estado__in=["Concluído", "Entregue"]).exists():
-                enc.estado = "Concluída"
-                enc.data_entrega = date.today()
-                enc.save(update_fields=["estado", "data_entrega"])
-
-            _notificar_clinica(
-                enc.medico.clinica_id,
-                f"Trabalho PED-{enc.id_encomenda:04d}-T{obj.id_trabalho} foi marcado como entregue.",
-                trabalho=obj,
-            )
-        return Response(self.get_serializer(obj).data)
-
-
-class GrupoDentesViewSet(PgSafeModelViewSet):
-    queryset = GrupoDentes.objects.select_related("trabalho", "material", "cor").all()
-    serializer_class = GrupoDentesSerializer
-    permission_classes = [IsAuthenticated, IsStaffLabOrReadOnly]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        if is_staff_lab(self.request.user):
-            return qs
-        if is_cliente(self.request.user):
-            return qs.filter(trabalho__encomenda__medico__clinica_id=get_perfil(self.request.user).clinica_id)
-        return qs.none()
-
-    @action(detail=True, methods=["post"], url_path="associar-dentes")
-    def associar_dentes(self, request, pk=None):
-        obj = self.get_object()
-        ser = AssociarDentesSerializer(data=request.data)
-        ser.is_valid(raise_exception=True)
-        _run_pg_call(lambda: db_procedures.associar_dentes(obj.id_grupo, ser.validated_data["numeros_fdi"]))
-        return Response(self.get_serializer(obj).data)
-
-
-class TrabalhoMaterialViewSet(PgSafeModelViewSet):
-    queryset = TrabalhoMaterial.objects.select_related("trabalho", "material").all()
-    serializer_class = TrabalhoMaterialSerializer
-    permission_classes = [IsAuthenticated, IsStaffLabOrReadOnly]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        if is_staff_lab(self.request.user):
-            return qs
-        if is_cliente(self.request.user):
-            return qs.filter(trabalho__encomenda__medico__clinica_id=get_perfil(self.request.user).clinica_id)
-        return qs.none()
-
-
-class EtapaEncomendaViewSet(PgSafeModelViewSet):
-    queryset = EtapaEncomenda.objects.select_related("encomenda").all()
-    serializer_class = EtapaEncomendaSerializer
-    permission_classes = [IsAuthenticated, IsStaffLabOrReadOnly]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        if is_staff_lab(self.request.user):
-            return qs
-        if is_cliente(self.request.user):
-            return qs.filter(encomenda__medico__clinica_id=get_perfil(self.request.user).clinica_id)
-        return qs.none()
-
-
-class EtapaTrabalhoViewSet(PgSafeModelViewSet):
-    queryset = EtapaTrabalho.objects.select_related("trabalho", "colaborador").all()
-    serializer_class = EtapaTrabalhoSerializer
-    permission_classes = [IsAuthenticated, IsStaffLabOrReadOnly]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        if is_staff_lab(self.request.user):
-            return qs
-        if is_cliente(self.request.user):
-            return qs.filter(trabalho__encomenda__medico__clinica_id=get_perfil(self.request.user).clinica_id)
-        return qs.none()
-
-
-class _TrabalhoAnexoViewSet(PgSafeModelViewSet):
-    def get_permissions(self):
-        if self.action in {"update", "partial_update", "destroy"}:
-            return [IsAuthenticated(), IsStaffLab()]
-        return [IsAuthenticated()]
-
-    def perform_create(self, serializer):
-        user = self.request.user
-        if not (is_staff_lab(user) or is_cliente(user)):
-            raise PermissionDenied("Sem permissão para adicionar anexos.")
-        trabalho = serializer.validated_data["trabalho"]
-        if is_cliente(user) and trabalho.encomenda.medico.clinica_id != get_perfil(user).clinica_id:
-            raise PermissionDenied("Sem acesso a este trabalho.")
-        with transaction.atomic():
-            serializer.save()
-
-
-class FicheiroViewSet(_TrabalhoAnexoViewSet):
-    queryset = Ficheiro.objects.select_related("trabalho", "trabalho__encomenda__medico").all()
-    serializer_class = FicheiroSerializer
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        if is_staff_lab(self.request.user):
-            return qs
-        if is_cliente(self.request.user):
-            return qs.filter(trabalho__encomenda__medico__clinica_id=get_perfil(self.request.user).clinica_id)
-        return qs.none()
-
-    @action(detail=True, methods=["get"])
-    def download(self, request, pk=None):
-        obj = self.get_object()
-        return _safe_media_download(obj.caminho, filename=obj.nome)
-
-
-class FotografiaViewSet(_TrabalhoAnexoViewSet):
-    queryset = Fotografia.objects.select_related("trabalho", "trabalho__encomenda__medico").all()
-    serializer_class = FotografiaSerializer
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        if is_staff_lab(self.request.user):
-            return qs
-        if is_cliente(self.request.user):
-            return qs.filter(trabalho__encomenda__medico__clinica_id=get_perfil(self.request.user).clinica_id)
-        return qs.none()
-
-    @action(detail=True, methods=["get"])
-    def download(self, request, pk=None):
-        obj = self.get_object()
-        return _safe_media_download(obj.caminho)
-
-
-class HistoricoAlteracaoViewSet(viewsets.ReadOnlyModelViewSet):
-    authentication_classes = [TokenAuthentication, SessionAuthentication]
-    permission_classes = [IsAuthenticated]
-    queryset = HistoricoAlteracao.objects.select_related("encomenda", "encomenda__medico").all()
-    serializer_class = HistoricoAlteracaoSerializer
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        if is_staff_lab(self.request.user):
-            return qs
-        if is_cliente(self.request.user):
-            return qs.filter(encomenda__medico__clinica_id=get_perfil(self.request.user).clinica_id)
-        return qs.none()
-
-
-# Notas internas e de clínica: utilizadores de clínica só veem notas marcadas com `visivel_cliente=True`.
-class NotaTrabalhoViewSet(PgSafeModelViewSet):
-    queryset = NotaTrabalho.objects.select_related("trabalho", "trabalho__encomenda__medico", "autor").all()
-    serializer_class = NotaTrabalhoSerializer
-
-    def get_permissions(self):
-        if self.action in {"update", "partial_update", "destroy"}:
-            return [IsAuthenticated(), IsStaffLab()]
-        return [IsAuthenticated()]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        if is_staff_lab(self.request.user):
-            return qs
-        if is_cliente(self.request.user):
-            return qs.filter(
-                trabalho__encomenda__medico__clinica_id=get_perfil(self.request.user).clinica_id,
-                visivel_cliente=True,
-            )
-        return qs.none()
-
-    def perform_create(self, serializer):
-        user = self.request.user
-        if not (is_staff_lab(user) or is_cliente(user)):
-            raise PermissionDenied("Sem permissão para criar notas.")
-        trabalho = serializer.validated_data["trabalho"]
-        extra = {"autor": user}
-        if is_cliente(user):
-            if trabalho.encomenda.medico.clinica_id != get_perfil(user).clinica_id:
-                raise PermissionDenied("Sem acesso a este trabalho.")
-            extra["visivel_cliente"] = True
-        with transaction.atomic():
-            serializer.save(**extra)
-
-
-class NotificacaoViewSet(PgSafeModelViewSet):
-    queryset = Notificacao.objects.select_related("user", "trabalho").all()
-    serializer_class = NotificacaoSerializer
-
-    def get_permissions(self):
-        if self.action in {"create", "update", "partial_update", "destroy"}:
-            return [IsAuthenticated(), IsStaffLab()]
-        return [IsAuthenticated()]
-
-    def get_queryset(self):
-        return super().get_queryset().filter(user=self.request.user)
-
-    @action(detail=True, methods=["post"])
-    def ler(self, request, pk=None):
-        obj = self.get_object()
-        obj.lida = True
-        with transaction.atomic():
-            obj.save(update_fields=["lida"])
-        return Response(self.get_serializer(obj).data)
-
-    @action(detail=True, methods=["post"], url_path="read")
-    def read(self, request, pk=None):
-        return self.ler(request, pk)
-
-
-# Login clássico por username ou email: valida conta ativa, perfil configurado e devolve Token DRF.
 @api_view(["POST"])
-@authentication_classes([])
 @permission_classes([AllowAny])
 def login_view(request):
-    username = str(request.data.get("username") or "").strip()
-    email = str(request.data.get("email") or "").strip()
-    password = str(request.data.get("password") or "")
+    ident = (request.data.get("email") or request.data.get("username") or "").strip()
+    password = request.data.get("password") or ""
+    if not ident or not password:
+        return Response({"detail": "Credenciais obrigatórias."}, status=status.HTTP_400_BAD_REQUEST)
 
-    if not (username or email) or not password:
-        return Response(
-            {"detail": "Username ou email e palavra-passe são obrigatórios."},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
+    username = ident
+    if "@" in ident:
+        found = User.objects.filter(email__iexact=ident).first()
+        if found:
+            username = found.username
 
-    user_obj = None
-    if username:
-        user_obj = User.objects.filter(username=username).first()
-    if user_obj is None and email:
-        user_obj = User.objects.filter(email__iexact=email).first()
-
-    auth_user = authenticate(username=user_obj.username, password=password) if user_obj else None
-    if not auth_user or not auth_user.is_active:
+    user = authenticate(username=username, password=password)
+    if not user:
         return Response({"detail": "Credenciais inválidas."}, status=status.HTTP_401_UNAUTHORIZED)
-    if not auth_user.is_superuser and get_perfil(auth_user) is None:
-        return Response({"detail": "Utilizador sem perfil configurado."}, status=status.HTTP_403_FORBIDDEN)
 
-    token, _ = Token.objects.get_or_create(user=auth_user)
-    return Response({"token": token.key, "user": AuthUserSerializer(auth_user).data})
+    token, _ = Token.objects.get_or_create(user=user)
+    return Response(_session_payload(user, token.key))
 
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def logout_view(request):
     Token.objects.filter(user=request.user).delete()
-    logout(request)
-    return Response(status=status.HTTP_204_NO_CONTENT)
+    return Response({"detail": "Sessão terminada."})
 
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def current_user_view(request):
-    return Response(AuthUserSerializer(request.user).data)
+    token, _ = Token.objects.get_or_create(user=request.user)
+    return Response(_session_payload(request.user, token.key))
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated, IsAdminLab])
+@permission_classes([IsAuthenticated])
 def register_view(request):
-    ser = RegistarUtilizadorSerializer(data=request.data)
-    ser.is_valid(raise_exception=True)
-    user = ser.save()
-    return Response(AuthUserSerializer(user).data, status=status.HTTP_201_CREATED)
+    if not perms.is_admin(request.user):
+        return Response({"detail": "Apenas administradores podem registar utilizadores."}, status=403)
+    username = (request.data.get("username") or "").strip()
+    email = (request.data.get("email") or "").strip()
+    password = request.data.get("password") or ""
+    tipo = (request.data.get("tipo_utilizador") or "COLABORADOR").strip().upper()
+    if not username or not password:
+        return Response({"detail": "username e password são obrigatórios."}, status=400)
+    if User.objects.filter(username=username).exists():
+        return Response({"detail": "Utilizador já existe."}, status=400)
+
+    user = User.objects.create_user(
+        username=username,
+        email=email,
+        password=password,
+        first_name=request.data.get("first_name", ""),
+        last_name=request.data.get("last_name", ""),
+        is_staff=(tipo == "ADMIN"),
+    )
+    basededados.criar_ou_atualizar_perfil(
+        user.id,
+        tipo,
+        is_rececionista=bool(request.data.get("is_rececionista", False)),
+        id_clinica=request.data.get("id_clinica"),
+        id_medico=request.data.get("id_medico"),
+    )
+    return Response({"id": user.id, "username": user.username, "tipo_utilizador": tipo}, status=201)
 
 
-def _clinic_scope_or_403(user) -> int | None:
-    if is_staff_lab(user):
-        return None
-    if is_cliente(user):
-        return get_perfil(user).clinica_id
-    raise PermissionDenied("Perfil sem acesso ao portal.")
+# ---------------------------------------------------------------------------
+# Dashboard & Sincronização Incremental (ADM Aula 10)
+# ---------------------------------------------------------------------------
 
-
-# Agrega indicadores do painel usando queries ORM e vistas SQL (`vw_encomendas_atrasadas`, `vw_producao_por_clinica`), filtrando por clínica quando aplicável.
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def dashboard_view(request):
-    clinica_id = _clinic_scope_or_403(request.user)
-    enc_qs = Encomenda.objects.all()
-    trab_qs = Trabalho.objects.all()
-
-    if clinica_id is not None:
-        enc_qs = enc_qs.filter(medico__clinica_id=clinica_id)
-        trab_qs = trab_qs.filter(encomenda__medico__clinica_id=clinica_id)
-        atrasadas = db_procedures.fetch_view(
-            "vw_encomendas_atrasadas",
-            "id_encomenda IN (SELECT e.id_encomenda FROM encomendas e JOIN medicos m ON e.id_medico = m.id_medico WHERE m.id_clinica = %s)",
-            [clinica_id],
-        )
-        producao_clinicas = []
-    else:
-        atrasadas = db_procedures.fetch_view("vw_encomendas_atrasadas")
-        producao_clinicas = db_procedures.fetch_view("vw_producao_por_clinica")
-
+    eh_cliente = perms.is_cliente(request.user)
+    clinica_id = perms.clinica_do_utilizador(request.user) if eh_cliente else None
+    encomendas = basededados.listar_encomendas(id_clinica=clinica_id)
+    trabalhos = basededados.listar_trabalhos(id_clinica=clinica_id)
+    atrasadas = basededados.listar_vista("vw_encomendas_atrasadas")
     return Response(
         {
-            "total_encomendas": enc_qs.count(),
-            "total_trabalhos": trab_qs.count(),
+            "total_encomendas": len(encomendas),
+            "total_trabalhos": len(trabalhos),
+            "trabalhos_concluidos": sum(1 for t in trabalhos if t.get("estado") in {"Concluído", "Entregue"}),
+            "trabalhos_em_curso": sum(1 for t in trabalhos if t.get("estado") not in {"Concluído", "Entregue", "Cancelado"}),
             "encomendas_atrasadas": len(atrasadas),
-            "notificacoes_nao_lidas": Notificacao.objects.filter(user=request.user, lida=False).count(),
-            "encomendas_por_estado": {
-                estado: enc_qs.filter(estado=estado).count()
-                for estado in enc_qs.values_list("estado", flat=True).distinct()
-            },
-            "trabalhos_por_estado": {
-                estado: trab_qs.filter(estado=estado).count()
-                for estado in trab_qs.values_list("estado", flat=True).distinct()
-            },
-            "producao_por_clinica": producao_clinicas,
         }
     )
 
 
-# Helper partilhado que consulta vistas SQL da BD aplicando filtro de clínica para utilizadores CLIENTE.
-def _encomenda_view_response(request, view_name: str):
-    clinica_id = _clinic_scope_or_403(request.user)
-    if clinica_id is not None:
-        rows = db_procedures.fetch_view(
-            view_name,
-            "id_encomenda IN (SELECT e.id_encomenda FROM encomendas e JOIN medicos m ON e.id_medico = m.id_medico WHERE m.id_clinica = %s)",
-            [clinica_id],
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def sync_view(request):
+    """Endpoint de sincronização incremental (ADM Aula 10: `/api/sync/?desde=...`)."""
+    eh_cliente = perms.is_cliente(request.user)
+    clinica_id = perms.clinica_do_utilizador(request.user) if eh_cliente else None
+    desde = (request.query_params.get("desde") or "").strip() or None
+
+    trabalhos = basededados.listar_trabalhos(id_clinica=clinica_id)
+    etapas = basededados.listar_etapas_trabalho(id_clinica=clinica_id)
+    ficheiros = basededados.listar_ficheiros(id_clinica=clinica_id)
+    fotografias = basededados.listar_fotografias(id_clinica=clinica_id)
+    clinicas = basededados.listar_clinicas(id_clinica=clinica_id)
+    pacientes = basededados.listar_pacientes(id_clinica=clinica_id)
+    notificacoes = basededados.listar_notificacoes(user_id=request.user.id)
+
+    return Response(
+        {
+            "servidor_agora": timezone.now().isoformat(),
+            "desde": desde,
+            "trabalhos": [_trabalho_portal(t, is_clinica=eh_cliente) for t in trabalhos],
+            "etapas": [
+                {
+                    "id": e["id_etapa"],
+                    "trabalho_id": e["id_trabalho"],
+                    "nome": e["designacao"],
+                    "ordem": e["ordem"],
+                    "estado": e["estado"],
+                    "trabalho_descricao": e.get("trabalho_descricao") or "",
+                }
+                for e in etapas
+            ],
+            "ficheiros": [
+                {
+                    "id": f["id_ficheiro"],
+                    "trabalho_id": f["id_trabalho"],
+                    "nome": f["nome"],
+                    "formato": f.get("formato") or "STL",
+                    "tipo": "stl" if (f.get("formato") or "").upper() == "STL" else "ficheiro",
+                    "url": request.build_absolute_uri(f"/api/ficheiros/{f['id_ficheiro']}/download/"),
+                }
+                for f in ficheiros
+            ],
+            "fotografias": fotografias,
+            "clientes": clinicas,
+            "pacientes": pacientes,
+            "notificacoes": notificacoes,
+        }
+    )
+
+
+# ---------------------------------------------------------------------------
+# Clínicas, Médicos, Pacientes, Materiais e Catálogos
+# ---------------------------------------------------------------------------
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def clinicas_view(request):
+    eh_cliente = perms.is_cliente(request.user)
+    if request.method == "GET":
+        cid = perms.clinica_do_utilizador(request.user) if eh_cliente else None
+        return Response(basededados.listar_clinicas(id_clinica=cid))
+    if not perms.is_lab_user(request.user):
+        return Response({"detail": "Sem permissão."}, status=403)
+    ser = ClinicaSerializer(data=request.data)
+    if not ser.is_valid():
+        return Response(ser.errors, status=400)
+    try:
+        row = basededados.inserir_clinica(
+            nome=ser.validated_data["nome"],
+            nif=ser.validated_data["nif"],
+            morada=ser.validated_data.get("morada") or "",
+            telefone=ser.validated_data.get("telefone") or "",
+            email=ser.validated_data.get("email") or "",
         )
+    except DatabaseError as exc:
+        return Response({"detail": basededados.extract_pg_error(exc)}, status=400)
+    return Response(row, status=201)
+
+
+@api_view(["GET", "PATCH", "DELETE"])
+@permission_classes([IsAuthenticated])
+def clinica_detail_view(request, pk: int):
+    if request.method == "GET":
+        row = basededados.obter_clinica(pk)
+        return Response(row) if row else Response({"detail": "Não encontrada."}, status=404)
+    if not perms.is_lab_user(request.user):
+        return Response({"detail": "Sem permissão."}, status=403)
+    if request.method == "PATCH":
+        row = basededados.atualizar_clinica(pk, request.data)
+        return Response(row) if row else Response({"detail": "Não encontrada."}, status=404)
+    try:
+        basededados.apagar_clinica(pk)
+    except DatabaseError as exc:
+        return Response({"detail": basededados.extract_pg_error(exc)}, status=400)
+    return Response(status=204)
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def medicos_view(request):
+    eh_cliente = perms.is_cliente(request.user)
+    if request.method == "GET":
+        cid = perms.clinica_do_utilizador(request.user) if eh_cliente else None
+        return Response(basededados.listar_medicos(id_clinica=cid))
+    if not perms.is_lab_user(request.user):
+        return Response({"detail": "Sem permissão."}, status=403)
+    ser = MedicoSerializer(data=request.data)
+    if not ser.is_valid():
+        return Response(ser.errors, status=400)
+    row = basededados.inserir_medico(
+        nome=ser.validated_data["nome"],
+        id_clinica=ser.validated_data["id_clinica"],
+        especialidade=ser.validated_data.get("especialidade") or "",
+        contato=ser.validated_data.get("contato") or "",
+    )
+    return Response(row, status=201)
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def pacientes_view(request):
+    eh_cliente = perms.is_cliente(request.user)
+    if request.method == "GET":
+        cid = perms.clinica_do_utilizador(request.user) if eh_cliente else None
+        return Response(basededados.listar_pacientes(id_clinica=cid))
+    ser = PacienteSerializer(data=request.data)
+    if not ser.is_valid():
+        return Response(ser.errors, status=400)
+    row = basededados.inserir_paciente(
+        nome=ser.validated_data["nome"],
+        data_nascimento=ser.validated_data.get("data_nascimento"),
+        genero=ser.validated_data.get("genero") or "",
+        contato=ser.validated_data.get("contato") or "",
+    )
+    return Response(row, status=201)
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def materiais_view(request):
+    if request.method == "GET":
+        return Response(basededados.listar_materiais())
+    if not perms.is_lab_user(request.user):
+        return Response({"detail": "Sem permissão."}, status=403)
+    ser = MaterialSerializer(data=request.data)
+    if not ser.is_valid():
+        return Response(ser.errors, status=400)
+    row = basededados.inserir_material(
+        designacao=ser.validated_data["designacao"],
+        unidade_medida=ser.validated_data.get("unidade_medida") or "",
+        lote=ser.validated_data.get("lote") or "",
+        descricao=ser.validated_data.get("descricao") or "",
+    )
+    return Response(row, status=201)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def tipos_trabalho_view(request):
+    return Response(basededados.listar_tipos_trabalho())
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def cores_view(request):
+    return Response(basededados.listar_cores())
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def dentes_view(request):
+    return Response(basededados.listar_dentes())
+
+
+# ---------------------------------------------------------------------------
+# Encomendas e Trabalhos (Procedimentos Armazenados PL/pgSQL)
+# ---------------------------------------------------------------------------
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def encomendas_view(request):
+    eh_cliente = perms.is_cliente(request.user)
+    if request.method == "GET":
+        cid = perms.clinica_do_utilizador(request.user) if eh_cliente else None
+        return Response(basededados.listar_encomendas(id_clinica=cid))
+
+    ser = EncomendaCompletaInputSerializer(data=request.data)
+    if not ser.is_valid():
+        return Response(ser.errors, status=400)
+    d = ser.validated_data
+    try:
+        id_enc, id_trab = basededados.criar_encomenda_completa(
+            id_medico=d["id_medico"],
+            id_paciente=d["id_paciente"],
+            data_prevista=d.get("data_prevista_entrega"),
+            obs=d.get("observacoes"),
+            info_clinica=d.get("informacoes_clinicas"),
+            id_tipo_trabalho=d["id_tipo_trabalho"],
+            id_cor=d.get("id_cor"),
+            desc_trabalho=d.get("descricao_trabalho"),
+        )
+    except DatabaseError as exc:
+        return Response({"detail": basededados.extract_pg_error(exc)}, status=400)
+    return Response({"id_encomenda": id_enc, "id_trabalho": id_trab}, status=201)
+
+
+@api_view(["GET", "PATCH", "DELETE"])
+@permission_classes([IsAuthenticated])
+def encomenda_detail_view(request, pk: int):
+    enc = basededados.obter_encomenda(pk)
+    if not enc:
+        return Response({"detail": "Encomenda não encontrada."}, status=404)
+    if request.method == "GET":
+        enc["trabalhos"] = basededados.listar_trabalhos(id_encomenda=pk)
+        enc["historico"] = basededados.listar_historico(id_encomenda=pk)
+        return Response(enc)
+    if not perms.is_lab_user(request.user):
+        return Response({"detail": "Sem permissão."}, status=403)
+    if request.method == "PATCH":
+        try:
+            return Response(basededados.atualizar_encomenda(pk, request.data))
+        except DatabaseError as exc:
+            return Response({"detail": basededados.extract_pg_error(exc)}, status=400)
+    try:
+        basededados.apagar_encomenda(pk)
+    except DatabaseError as exc:
+        return Response({"detail": basededados.extract_pg_error(exc)}, status=400)
+    return Response(status=204)
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def encomenda_cancelar_view(request, pk: int):
+    if not perms.is_lab_user(request.user):
+        return Response({"detail": "Sem permissão."}, status=403)
+    motivo = (request.data.get("motivo") or "Cancelado pelo laboratório").strip()
+    try:
+        basededados.cancelar_encomenda(pk, motivo)
+    except DatabaseError as exc:
+        return Response({"detail": basededados.extract_pg_error(exc)}, status=400)
+    return Response(basededados.obter_encomenda(pk))
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def trabalhos_view(request):
+    eh_cliente = perms.is_cliente(request.user)
+    if request.method == "GET":
+        cid = perms.clinica_do_utilizador(request.user) if eh_cliente else None
+        return Response(basededados.listar_trabalhos(id_clinica=cid))
+    if not perms.is_lab_user(request.user):
+        return Response({"detail": "Sem permissão."}, status=403)
+    try:
+        id_trab = basededados.adicionar_trabalho(
+            id_encomenda=int(request.data["id_encomenda"]),
+            id_tipo_trabalho=int(request.data["id_tipo_trabalho"]),
+            id_cor=int(request.data["id_cor"]) if request.data.get("id_cor") else None,
+            desc_trabalho=request.data.get("descricao") or "",
+        )
+    except (KeyError, ValueError, DatabaseError) as exc:
+        msg = basededados.extract_pg_error(exc) if isinstance(exc, DatabaseError) else str(exc)
+        return Response({"detail": msg}, status=400)
+    return Response(basededados.obter_trabalho(id_trab), status=201)
+
+
+@api_view(["GET", "PATCH"])
+@permission_classes([IsAuthenticated])
+def trabalho_detail_view(request, pk: int):
+    trab = basededados.obter_trabalho(pk)
+    if not trab:
+        return Response({"detail": "Trabalho não encontrado."}, status=404)
+    if perms.is_cliente(request.user) and trab["id_clinica"] != perms.clinica_do_utilizador(request.user):
+        return Response({"detail": "Sem permissão."}, status=403)
+    if request.method == "GET":
+        trab["etapas"] = basededados.listar_etapas_trabalho(id_trabalho=pk)
+        trab["dentes"] = basededados.listar_dentes_trabalho(pk)
+        return Response(trab)
+    if not perms.is_lab_user(request.user):
+        return Response({"detail": "Sem permissão."}, status=403)
+    return Response(basededados.atualizar_trabalho(pk, request.data))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def trabalho_avancar_view(request, pk: int):
+    if not perms.is_lab_user(request.user):
+        return Response({"detail": "Sem permissão."}, status=403)
+    try:
+        basededados.avancar_etapa_trabalho(pk)
+    except DatabaseError as exc:
+        return Response({"detail": basededados.extract_pg_error(exc)}, status=400)
+    return Response(basededados.obter_trabalho(pk))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def trabalho_progresso_view(request, pk: int):
+    if not perms.is_lab_user(request.user):
+        return Response({"detail": "Sem permissão."}, status=403)
+    try:
+        perc = int(request.data.get("percentagem", 0))
+        basededados.atualizar_progresso_trabalho(pk, perc)
+    except (ValueError, DatabaseError) as exc:
+        msg = basededados.extract_pg_error(exc) if isinstance(exc, DatabaseError) else str(exc)
+        return Response({"detail": msg}, status=400)
+    return Response(basededados.obter_trabalho(pk))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def trabalho_acao_portal_view(request, pk: int, acao: str):
+    if not perms.is_lab_user(request.user):
+        return Response({"detail": "Sem permissão."}, status=403)
+    if acao == "advance":
+        try:
+            basededados.avancar_etapa_trabalho(pk)
+        except DatabaseError as exc:
+            return Response({"detail": basededados.extract_pg_error(exc)}, status=400)
+    elif acao == "assign":
+        basededados.atualizar_trabalho(pk, {"colaborador_atual_id": request.user.id, "aceite": True})
+    elif acao == "hold":
+        basededados.atualizar_trabalho(pk, {"estado": "Standby", "motivo_standby": request.data.get("motivo", "")})
+    elif acao == "resume":
+        basededados.atualizar_trabalho(pk, {"estado": "Em Produção", "motivo_standby": ""})
+    elif acao == "deliver":
+        basededados.atualizar_trabalho(pk, {"estado": "Entregue", "percentagem_conclusao": 100})
+    elif acao == "accept":
+        basededados.atualizar_trabalho(pk, {"aceite": True, "estado": "Em Produção"})
     else:
-        rows = db_procedures.fetch_view(view_name)
-    return Response(rows)
+        return Response({"detail": "Ação desconhecida."}, status=400)
+    return Response(basededados.obter_trabalho(pk))
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def etapas_trabalho_view(request):
+    eh_cliente = perms.is_cliente(request.user)
+    if request.method == "GET":
+        cid = perms.clinica_do_utilizador(request.user) if eh_cliente else None
+        tid = request.query_params.get("id_trabalho")
+        return Response(basededados.listar_etapas_trabalho(id_trabalho=int(tid) if tid else None, id_clinica=cid))
+    if not perms.is_lab_user(request.user):
+        return Response({"detail": "Sem permissão."}, status=403)
+    row = basededados.inserir_etapa_trabalho(
+        id_trabalho=int(request.data["id_trabalho"]),
+        designacao=request.data["designacao"],
+        ordem=int(request.data.get("ordem", 1)),
+        estado=request.data.get("estado", "Pendente"),
+        colaborador_id=request.user.id,
+    )
+    return Response(row, status=201)
+
+
+@api_view(["PATCH"])
+@permission_classes([IsAuthenticated])
+def etapa_update_view(request, pk: int):
+    """Atualização de etapa para o Padrão Outbox da Aula 10 de ADM (`PATCH /api/etapas/<id>/`)."""
+    if not perms.is_lab_user(request.user):
+        return Response({"detail": "Sem permissão."}, status=403)
+    row = basededados.atualizar_etapa_trabalho(
+        pk,
+        estado=request.data.get("estado"),
+        colaborador_id=request.user.id,
+    )
+    if not row:
+        return Response({"detail": "Etapa não encontrada."}, status=404)
+    return Response(row)
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def grupo_dentes_create_view(request):
+    if not perms.is_lab_user(request.user):
+        return Response({"detail": "Sem permissão."}, status=403)
+    grupo = basededados.criar_grupo_dentes(
+        id_trabalho=int(request.data["id_trabalho"]),
+        designacao=request.data.get("designacao", "Grupo"),
+        observacoes=request.data.get("observacoes", ""),
+        id_material=request.data.get("id_material"),
+        id_cor=request.data.get("id_cor"),
+    )
+    dentes = request.data.get("numeros_fdi") or request.data.get("dentes") or []
+    if grupo and dentes:
+        try:
+            basededados.associar_dentes(grupo["id_grupo"], [int(x) for x in dentes])
+        except DatabaseError as exc:
+            return Response({"detail": basededados.extract_pg_error(exc)}, status=400)
+    return Response(grupo, status=201)
+
+
+# ---------------------------------------------------------------------------
+# Ficheiros (STL) e Fotografias Clínicas (ADM Aulas 11 e 12)
+# ---------------------------------------------------------------------------
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+@parser_classes([MultiPartParser, FormParser, JSONParser])
+def ficheiros_view(request):
+    eh_cliente = perms.is_cliente(request.user)
+    cid = perms.clinica_do_utilizador(request.user) if eh_cliente else None
+    if request.method == "GET":
+        return Response(basededados.listar_ficheiros(id_clinica=cid))
+
+    uploaded = request.FILES.get("ficheiro") or request.FILES.get("file")
+    id_trabalho = request.data.get("id_trabalho") or request.data.get("trabalho_id") or request.data.get("trabalhoId")
+    if not uploaded or not id_trabalho:
+        return Response({"detail": "ficheiro e id_trabalho são obrigatórios."}, status=400)
+    if uploaded.size > MAX_UPLOAD_BYTES:
+        return Response({"detail": "Ficheiro excede 100 MB."}, status=400)
+
+    ext = Path(uploaded.name).suffix.lstrip(".").upper() or "BIN"
+    rel_path = _save_uploaded_file(uploaded, "ficheiros")
+    row = basededados.inserir_ficheiro(int(id_trabalho), uploaded.name, ext, rel_path)
+    return Response(row, status=201)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def ficheiro_download_view(request, pk: int):
+    reg = basededados.obter_ficheiro(pk)
+    if not reg:
+        return Response({"detail": "Ficheiro não encontrado."}, status=404)
+    if perms.is_cliente(request.user) and reg["id_clinica"] != perms.clinica_do_utilizador(request.user):
+        return Response({"detail": "Sem permissão."}, status=403)
+    full_path = Path(settings.MEDIA_ROOT) / basededados.normalize_media_path(reg["caminho"])
+    if not full_path.exists():
+        return Response({"detail": "Ficheiro indisponível em disco."}, status=404)
+    return FileResponse(open(full_path, "rb"), as_attachment=True, filename=reg["nome"])
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+@parser_classes([MultiPartParser, FormParser, JSONParser])
+def fotografias_view(request):
+    eh_cliente = perms.is_cliente(request.user)
+    cid = perms.clinica_do_utilizador(request.user) if eh_cliente else None
+    if request.method == "GET":
+        return Response(basededados.listar_fotografias(id_clinica=cid))
+
+    uploaded = request.FILES.get("ficheiro") or request.FILES.get("foto") or request.FILES.get("file")
+    id_trabalho = request.data.get("id_trabalho") or request.data.get("trabalho_id") or request.data.get("trabalhoId")
+    if not uploaded or not id_trabalho:
+        return Response({"detail": "ficheiro e id_trabalho são obrigatórios."}, status=400)
+    rel_path = _save_uploaded_file(uploaded, "fotografias")
+    row = basededados.inserir_fotografia(int(id_trabalho), rel_path)
+    return Response(row, status=201)
+
+
+# ---------------------------------------------------------------------------
+# Notas, Notificações e Vistas Analíticas PostgreSQL (ABD)
+# ---------------------------------------------------------------------------
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def notas_view(request):
+    eh_cliente = perms.is_cliente(request.user)
+    if request.method == "GET":
+        tid = request.query_params.get("id_trabalho")
+        return Response(
+            basededados.listar_notas(
+                id_trabalho=int(tid) if tid else None,
+                apenas_visiveis_cliente=eh_cliente,
+            )
+        )
+    ser = NotaTrabalhoSerializer(data=request.data)
+    if not ser.is_valid():
+        return Response(ser.errors, status=400)
+    visivel = True if eh_cliente else bool(ser.validated_data.get("visivel_cliente", False))
+    row = basededados.inserir_nota(
+        id_trabalho=ser.validated_data["id_trabalho"],
+        autor_id=request.user.id,
+        conteudo=ser.validated_data["conteudo"],
+        visivel_cliente=visivel,
+    )
+    return Response(row, status=201)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def notificacoes_view(request):
+    return Response(basededados.listar_notificacoes(user_id=request.user.id))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def notificacao_ler_view(request, pk: int):
+    row = basededados.marcar_notificacao_lida(pk, user_id=request.user.id)
+    return Response(row) if row else Response({"detail": "Não encontrada."}, status=404)
+
+
+def _vista_response(nome_vista: str):
+    return Response(basededados.listar_vista(nome_vista))
 
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def vista_encomendas_detalhe(request):
-    return _encomenda_view_response(request, "vw_encomendas_detalhe")
+    return _vista_response("vw_encomendas_detalhe")
 
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def vista_trabalhos_producao(request):
-    return _encomenda_view_response(request, "vw_trabalhos_producao")
+    return _vista_response("vw_trabalhos_producao")
 
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def vista_encomendas_atrasadas(request):
-    return _encomenda_view_response(request, "vw_encomendas_atrasadas")
+    return _vista_response("vw_encomendas_atrasadas")
 
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def vista_encomendas_resumo(request):
-    return _encomenda_view_response(request, "vw_encomendas_resumo")
+    return _vista_response("vw_encomendas_resumo")
 
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def vista_materiais_por_trabalho(request):
-    clinica_id = _clinic_scope_or_403(request.user)
-    clauses: list[str] = []
-    params: list[int] = []
-
-    if clinica_id is not None:
-        clauses.append(
-            "id_trabalho IN (SELECT t.id_trabalho FROM trabalhos t "
-            "JOIN encomendas e ON t.id_encomenda = e.id_encomenda "
-            "JOIN medicos m ON e.id_medico = m.id_medico WHERE m.id_clinica = %s)"
-        )
-        params.append(clinica_id)
-
-    raw_id_trabalho = request.query_params.get("id_trabalho")
-    if raw_id_trabalho is not None:
-        try:
-            id_trabalho = int(raw_id_trabalho)
-        except ValueError:
-            return Response({"id_trabalho": ["Tem de ser um número inteiro."]}, status=400)
-        clauses.append("id_trabalho = %s")
-        params.append(id_trabalho)
-
-    where_sql = " AND ".join(clauses)
-    return Response(db_procedures.fetch_view("vw_materiais_por_trabalho", where_sql, params))
+    return _vista_response("vw_materiais_por_trabalho")
 
 
 @api_view(["GET"])
-@permission_classes([IsAuthenticated, IsStaffLab])
+@permission_classes([IsAuthenticated])
 def vista_producao_por_clinica(request):
-    return Response(db_procedures.fetch_view("vw_producao_por_clinica"))
+    return _vista_response("vw_producao_por_clinica")
