@@ -12,7 +12,9 @@ register = template.Library()
 # Permite ler `objeto|attr:"campo"` nos templates quando o nome do campo vem de uma lista ou configuração.
 @register.filter
 def attr(obj, name):
-    """{{ objeto|attr:"campo" }} - acesso dinâmico a um atributo."""
+    """{{ objeto|attr:"campo" }} - acesso dinâmico a dicionário ou atributo."""
+    if isinstance(obj, dict):
+        return obj.get(name, "")
     return getattr(obj, name, "")
 
 
