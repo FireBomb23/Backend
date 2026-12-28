@@ -138,15 +138,15 @@ def adicionar_trabalho(
     id_tipo_trabalho: int,
     id_cor: int | None,
     desc_trabalho: str | None,
+    material: str | None = None,
 ) -> int:
-    """Invoca CALL sp_adicionar_trabalho e devolve id_trabalho."""
+    """Invoca CALL sp_adicionar_trabalho e devolve id_trabalho (INOUT)."""
     with transaction.atomic():
         with connection.cursor() as cur:
             cur.execute(
-                "CALL sp_adicionar_trabalho(%s, %s, %s, %s);",
-                [id_encomenda, id_tipo_trabalho, id_cor, desc_trabalho],
+                "CALL sp_adicionar_trabalho(%s, %s, %s, %s, %s, NULL);",
+                [id_encomenda, id_tipo_trabalho, id_cor, material or "", desc_trabalho or ""],
             )
-            cur.execute("SELECT currval(pg_get_serial_sequence('trabalhos', 'id_trabalho'));")
             row = cur.fetchone()
     return int(row[0])
 
@@ -180,8 +180,67 @@ def cancelar_encomenda(id_encomenda: int, motivo: str) -> None:
 
 
 def listar_dentes_trabalho(id_trabalho: int) -> list[dict[str, Any]]:
-    """Invoca SELECT * FROM fn_dentes_do_trabalho(%s)."""
-    return executar_select("SELECT * FROM fn_dentes_do_trabalho(%s);", [id_trabalho])
+    """Invoca SELECT fn_dentes_do_trabalho(%s) e devolve lista de {numero_fdi}."""
+    row = executar_select_um("SELECT fn_dentes_do_trabalho(%s) AS dentes;", [id_trabalho])
+    texto = (row or {}).get("dentes") or ""
+    dentes: list[dict[str, Any]] = []
+    for parte in texto.split(","):
+        tok = parte.strip()
+        if tok.isdigit():
+            dentes.append({"numero_fdi": int(tok)})
+    return dentes
+
+
+def gerar_etapas_por_tipo(id_trabalho: int) -> None:
+    """Invoca CALL sp_gerar_etapas_por_tipo para gerar as etapas exatas do tipo."""
+    with transaction.atomic():
+        with connection.cursor() as cur:
+            cur.execute("CALL sp_gerar_etapas_por_tipo(%s);", [id_trabalho])
+
+
+def aceitar_trabalho(id_trabalho: int, data_limite: date | str) -> None:
+    """Invoca CALL sp_aceitar_trabalho (exige data_limite e muda para 'Por iniciar')."""
+    with transaction.atomic():
+        with connection.cursor() as cur:
+            cur.execute("CALL sp_aceitar_trabalho(%s, %s);", [id_trabalho, data_limite])
+
+
+def assumir_etapa(id_trabalho: int, id_etapa: int, colaborador_id: int) -> None:
+    """Invoca CALL sp_assumir_etapa com validação das regras de estado."""
+    with transaction.atomic():
+        with connection.cursor() as cur:
+            cur.execute("CALL sp_assumir_etapa(%s, %s, %s);", [id_trabalho, id_etapa, colaborador_id])
+
+
+def finalizar_etapa_transicao(
+    id_etapa: int,
+    acao: str,
+    proximo_colaborador_id: int | None = None,
+    proxima_etapa_id: int | None = None,
+    motivo_standby: str | None = None,
+) -> None:
+    """Invoca CALL sp_finalizar_etapa_transicao (encaminhar / standby / finalizar)."""
+    with transaction.atomic():
+        with connection.cursor() as cur:
+            cur.execute(
+                "CALL sp_finalizar_etapa_transicao(%s, %s, %s, %s, %s);",
+                [id_etapa, acao, proximo_colaborador_id, proxima_etapa_id, motivo_standby],
+            )
+
+
+def listar_colaboradores() -> list[dict[str, Any]]:
+    """Lista administradores e colaboradores disponíveis para atribuição de etapas."""
+    return executar_select(
+        """
+        SELECT u.id AS user_id, u.username,
+               TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')) AS nome,
+               p.tipo_utilizador, COALESCE(p.is_rececionista, FALSE) AS is_rececionista
+        FROM perfil_utilizador p
+        JOIN auth_user u ON u.id = p.user_id
+        WHERE p.tipo_utilizador IN ('ADMIN', 'COLABORADOR') AND u.is_active = TRUE
+        ORDER BY u.first_name, u.username;
+        """
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -411,8 +470,9 @@ def inserir_paciente(
     data_nascimento: date | str | None = None,
     genero: str = "",
     contato: str = "",
+    idade: int | None = None,
 ) -> dict[str, Any] | None:
-    return executar_comando(
+    row = executar_comando(
         """
         INSERT INTO pacientes (nome, data_nascimento, genero, contato)
         VALUES (%s, %s, %s, %s)
@@ -420,6 +480,12 @@ def inserir_paciente(
         """,
         [nome, data_nascimento or None, genero or None, contato or None],
     )
+    if row and idade is not None and data_nascimento is None:
+        row = executar_comando(
+            "UPDATE pacientes SET idade = %s WHERE id_paciente = %s RETURNING *;",
+            [idade, row["id_paciente"]],
+        )
+    return row
 
 
 # ---------------------------------------------------------------------------
@@ -524,19 +590,25 @@ def apagar_encomenda(id_encomenda: int) -> None:
     executar_comando("DELETE FROM encomendas WHERE id_encomenda = %s;", [id_encomenda])
 
 
-def listar_trabalhos(id_clinica: int | None = None, id_encomenda: int | None = None, estado: str | None = None) -> list[dict[str, Any]]:
+def listar_trabalhos(
+    id_clinica: int | None = None,
+    id_encomenda: int | None = None,
+    estado: str | None = None,
+    desde: datetime | None = None,
+) -> list[dict[str, Any]]:
     sql = """
         SELECT t.id_trabalho, t.id_trabalho AS pk, t.descricao, t.material, t.estado, t.percentagem_conclusao,
                t.data_inicio, t.data_conclusao, t.notas_adicionais, t.id_encomenda,
                t.id_tipo_trabalho, t.id_cor, t.aceite, t.data_limite, t.motivo_standby,
-               t.colaborador_atual_id,
+               t.colaborador_atual_id, t.natureza, t.material_fisico_enviado,
+               t.data_proxima_consulta, t.data_aceitacao,
                tt.designacao AS tipo_trabalho,
                cor.codigo AS cor_codigo, cor.designacao AS cor_designacao,
                e.estado AS estado_encomenda, e.data_encomenda, e.data_prevista_entrega,
                e.id_medico, e.id_paciente,
                m.nome AS medico_nome, m.id_clinica,
                c.nome AS clinica_nome,
-               p.nome AS paciente_nome,
+               p.nome AS paciente_nome, p.genero AS paciente_genero, p.idade AS paciente_idade,
                u.username AS colaborador_username
         FROM trabalhos t
         JOIN encomendas e ON e.id_encomenda = t.id_encomenda
@@ -558,7 +630,19 @@ def listar_trabalhos(id_clinica: int | None = None, id_encomenda: int | None = N
     if estado:
         sql += " AND t.estado = %s"
         params.append(estado)
-    sql += " ORDER BY t.id_trabalho DESC;"
+    if desde is not None:
+        sql += """ AND (
+            e.data_encomenda >= %s
+            OR t.data_inicio >= %s::date
+            OR t.data_conclusao >= %s::date
+            OR EXISTS (
+                SELECT 1 FROM etapas_trabalho et
+                WHERE et.id_trabalho = t.id_trabalho
+                  AND (et.data_inicio >= %s OR et.data_fim >= %s)
+            )
+        )"""
+        params.extend([desde, desde, desde, desde, desde])
+    sql += " ORDER BY t.data_limite ASC NULLS LAST, t.id_trabalho DESC;"
     return executar_select(sql, params)
 
 
@@ -568,14 +652,15 @@ def obter_trabalho(id_trabalho: int) -> dict[str, Any] | None:
         SELECT t.id_trabalho, t.descricao, t.material, t.estado, t.percentagem_conclusao,
                t.data_inicio, t.data_conclusao, t.notas_adicionais, t.id_encomenda,
                t.id_tipo_trabalho, t.id_cor, t.aceite, t.data_limite, t.motivo_standby,
-               t.colaborador_atual_id,
+               t.colaborador_atual_id, t.natureza, t.material_fisico_enviado,
+               t.data_proxima_consulta, t.data_aceitacao,
                tt.designacao AS tipo_trabalho,
                cor.codigo AS cor_codigo, cor.designacao AS cor_designacao,
                e.estado AS estado_encomenda, e.data_encomenda, e.data_prevista_entrega,
                e.id_medico, e.id_paciente,
                m.nome AS medico_nome, m.id_clinica,
                c.nome AS clinica_nome,
-               p.nome AS paciente_nome,
+               p.nome AS paciente_nome, p.genero AS paciente_genero, p.idade AS paciente_idade,
                u.username AS colaborador_username
         FROM trabalhos t
         JOIN encomendas e ON e.id_encomenda = t.id_encomenda
@@ -608,6 +693,10 @@ def atualizar_trabalho(id_trabalho: int, dados: dict[str, Any]) -> dict[str, Any
         "colaborador_atual_id",
         "id_cor",
         "id_tipo_trabalho",
+        "natureza",
+        "material_fisico_enviado",
+        "data_proxima_consulta",
+        "data_aceitacao",
     ):
         if k in dados:
             campos.append(f"{k} = %s")
@@ -618,14 +707,20 @@ def atualizar_trabalho(id_trabalho: int, dados: dict[str, Any]) -> dict[str, Any
     return obter_trabalho(id_trabalho)
 
 
-def listar_etapas_trabalho(id_trabalho: int | None = None, id_clinica: int | None = None) -> list[dict[str, Any]]:
+def listar_etapas_trabalho(
+    id_trabalho: int | None = None,
+    id_clinica: int | None = None,
+    desde: datetime | None = None,
+) -> list[dict[str, Any]]:
     sql = """
         SELECT et.id_etapa, et.designacao, et.ordem, et.estado, et.data_inicio, et.data_fim,
-               et.id_trabalho, et.colaborador_id, t.descricao AS trabalho_descricao
+               et.id_trabalho, et.colaborador_id, t.descricao AS trabalho_descricao,
+               u.username AS colaborador_username
         FROM etapas_trabalho et
         JOIN trabalhos t ON t.id_trabalho = et.id_trabalho
         JOIN encomendas e ON e.id_encomenda = t.id_encomenda
         JOIN medicos m ON m.id_medico = e.id_medico
+        LEFT JOIN auth_user u ON u.id = et.colaborador_id
         WHERE 1=1
     """
     params: list[Any] = []
@@ -635,6 +730,9 @@ def listar_etapas_trabalho(id_trabalho: int | None = None, id_clinica: int | Non
     if id_clinica is not None:
         sql += " AND m.id_clinica = %s"
         params.append(id_clinica)
+    if desde is not None:
+        sql += " AND (et.data_inicio >= %s OR et.data_fim >= %s OR e.data_encomenda >= %s)"
+        params.extend([desde, desde, desde])
     sql += " ORDER BY et.id_trabalho, et.ordem, et.id_etapa;"
     return executar_select(sql, params)
 
@@ -754,9 +852,13 @@ def listar_materiais_trabalho(id_trabalho: int) -> list[dict[str, Any]]:
 # Ficheiros (STL) e Fotografias Clínicas (ADM Aulas 11 e 12)
 # ---------------------------------------------------------------------------
 
-def listar_ficheiros(id_trabalho: int | None = None, id_clinica: int | None = None) -> list[dict[str, Any]]:
+def listar_ficheiros(
+    id_trabalho: int | None = None,
+    id_clinica: int | None = None,
+    apenas_visiveis_cliente: bool = False,
+) -> list[dict[str, Any]]:
     sql = """
-        SELECT f.id_ficheiro, f.nome, f.formato, f.caminho, f.id_trabalho, m.id_clinica
+        SELECT f.id_ficheiro, f.nome, f.formato, f.caminho, f.id_trabalho, f.visivel_cliente, m.id_clinica
         FROM ficheiros f
         JOIN trabalhos t ON t.id_trabalho = f.id_trabalho
         JOIN encomendas e ON e.id_encomenda = t.id_encomenda
@@ -770,6 +872,8 @@ def listar_ficheiros(id_trabalho: int | None = None, id_clinica: int | None = No
     if id_clinica is not None:
         sql += " AND m.id_clinica = %s"
         params.append(id_clinica)
+    if apenas_visiveis_cliente:
+        sql += " AND f.visivel_cliente = TRUE"
     sql += " ORDER BY f.id_ficheiro DESC;"
     return executar_select(sql, params)
 
@@ -777,7 +881,7 @@ def listar_ficheiros(id_trabalho: int | None = None, id_clinica: int | None = No
 def obter_ficheiro(id_ficheiro: int) -> dict[str, Any] | None:
     return executar_select_um(
         """
-        SELECT f.id_ficheiro, f.nome, f.formato, f.caminho, f.id_trabalho, m.id_clinica
+        SELECT f.id_ficheiro, f.nome, f.formato, f.caminho, f.id_trabalho, f.visivel_cliente, m.id_clinica
         FROM ficheiros f
         JOIN trabalhos t ON t.id_trabalho = f.id_trabalho
         JOIN encomendas e ON e.id_encomenda = t.id_encomenda
@@ -788,20 +892,31 @@ def obter_ficheiro(id_ficheiro: int) -> dict[str, Any] | None:
     )
 
 
-def inserir_ficheiro(id_trabalho: int, nome: str, formato: str, caminho: str) -> dict[str, Any] | None:
+def inserir_ficheiro(
+    id_trabalho: int,
+    nome: str,
+    formato: str,
+    caminho: str,
+    visivel_cliente: bool = True,
+) -> dict[str, Any] | None:
     return executar_comando(
         """
-        INSERT INTO ficheiros (nome, formato, caminho, id_trabalho)
-        VALUES (%s, %s, %s, %s)
+        INSERT INTO ficheiros (nome, formato, caminho, id_trabalho, visivel_cliente)
+        VALUES (%s, %s, %s, %s, %s)
         RETURNING *;
         """,
-        [nome, formato, normalize_media_path(caminho), id_trabalho],
+        [nome, formato, normalize_media_path(caminho), id_trabalho, visivel_cliente],
     )
 
 
-def listar_fotografias(id_trabalho: int | None = None, id_clinica: int | None = None) -> list[dict[str, Any]]:
+def listar_fotografias(
+    id_trabalho: int | None = None,
+    id_clinica: int | None = None,
+    desde: datetime | None = None,
+    apenas_visiveis_cliente: bool = False,
+) -> list[dict[str, Any]]:
     sql = """
-        SELECT f.id_fotografia, f.caminho, f.data_upload, f.id_trabalho, m.id_clinica
+        SELECT f.id_fotografia, f.caminho, f.data_upload, f.id_trabalho, f.visivel_cliente, m.id_clinica
         FROM fotografias f
         JOIN trabalhos t ON t.id_trabalho = f.id_trabalho
         JOIN encomendas e ON e.id_encomenda = t.id_encomenda
@@ -815,6 +930,11 @@ def listar_fotografias(id_trabalho: int | None = None, id_clinica: int | None = 
     if id_clinica is not None:
         sql += " AND m.id_clinica = %s"
         params.append(id_clinica)
+    if desde is not None:
+        sql += " AND f.data_upload >= %s"
+        params.append(desde)
+    if apenas_visiveis_cliente:
+        sql += " AND f.visivel_cliente = TRUE"
     sql += " ORDER BY f.id_fotografia DESC;"
     return executar_select(sql, params)
 
@@ -822,7 +942,7 @@ def listar_fotografias(id_trabalho: int | None = None, id_clinica: int | None = 
 def obter_fotografia(id_fotografia: int) -> dict[str, Any] | None:
     return executar_select_um(
         """
-        SELECT f.id_fotografia, f.caminho, f.data_upload, f.id_trabalho, m.id_clinica
+        SELECT f.id_fotografia, f.caminho, f.data_upload, f.id_trabalho, f.visivel_cliente, m.id_clinica
         FROM fotografias f
         JOIN trabalhos t ON t.id_trabalho = f.id_trabalho
         JOIN encomendas e ON e.id_encomenda = t.id_encomenda
@@ -833,14 +953,18 @@ def obter_fotografia(id_fotografia: int) -> dict[str, Any] | None:
     )
 
 
-def inserir_fotografia(id_trabalho: int, caminho: str) -> dict[str, Any] | None:
+def inserir_fotografia(
+    id_trabalho: int,
+    caminho: str,
+    visivel_cliente: bool = True,
+) -> dict[str, Any] | None:
     return executar_comando(
         """
-        INSERT INTO fotografias (caminho, id_trabalho)
-        VALUES (%s, %s)
+        INSERT INTO fotografias (caminho, id_trabalho, visivel_cliente)
+        VALUES (%s, %s, %s)
         RETURNING *;
         """,
-        [normalize_media_path(caminho), id_trabalho],
+        [normalize_media_path(caminho), id_trabalho, visivel_cliente],
     )
 
 
@@ -890,13 +1014,20 @@ def apagar_nota(id_nota: int) -> None:
     executar_comando("DELETE FROM notas_trabalho WHERE id_nota = %s;", [id_nota])
 
 
-def listar_notificacoes(user_id: int | None = None) -> list[dict[str, Any]]:
+def listar_notificacoes(user_id: int | None = None, desde: datetime | None = None) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM notificacoes WHERE 1=1"
+    params: list[Any] = []
     if user_id is not None:
-        return executar_select(
-            "SELECT * FROM notificacoes WHERE user_id = %s ORDER BY data_criacao DESC;",
-            [user_id],
-        )
-    return executar_select("SELECT * FROM notificacoes ORDER BY data_criacao DESC LIMIT 100;")
+        sql += " AND user_id = %s"
+        params.append(user_id)
+    if desde is not None:
+        sql += " AND data_criacao >= %s"
+        params.append(desde)
+    sql += " ORDER BY data_criacao DESC"
+    if user_id is None:
+        sql += " LIMIT 100"
+    sql += ";"
+    return executar_select(sql, params)
 
 
 def inserir_notificacao(user_id: int, mensagem: str, id_trabalho: int | None = None) -> dict[str, Any] | None:
