@@ -12,6 +12,7 @@ import secrets
 from datetime import date, timedelta
 from typing import Any
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError
 from django.utils import timezone
@@ -37,11 +38,16 @@ def _iso(val: Any) -> str | None:
 
 def _estado_portal(estado_bd: str) -> str:
     mapa = {
+        "Em Avaliação": "em_avaliacao",
+        "Por iniciar": "por_iniciar",
         "Pendente": "por_iniciar",
+        "Em Processamento": "em_processamento",
         "Em Produção": "em_processamento",
+        "Em Curso": "em_processamento",
         "Em Execução": "em_processamento",
         "Em Prova": "em_prova",
         "Standby": "em_espera",
+        "Em Espera": "em_espera",
         "Concluído": "concluido",
         "Entregue": "entregue",
         "Cancelado": "cancelado",
@@ -86,16 +92,23 @@ def _trabalho_portal(t: dict[str, Any], is_clinica: bool = False) -> dict[str, A
         "medicoId": str(t["id_medico"]),
         "medicoNome": t["medico_nome"],
         "paciente": t["paciente_nome"],
+        "pacienteGenero": t.get("paciente_genero") or "",
+        "pacienteIdade": t.get("paciente_idade"),
         "tipoTrabalhoId": str(t["id_tipo_trabalho"]),
         "tipoTrabalho": t["tipo_trabalho"],
         "cor": t.get("cor_codigo") or "",
         "material": t.get("material") or "",
+        "natureza": t.get("natureza") or "digital",
+        "materialFisicoEnviado": t.get("material_fisico_enviado") or "",
+        "dataProximaConsulta": _iso(t.get("data_proxima_consulta")),
+        "dataAceitacao": _iso(t.get("data_aceitacao")),
+        "dataLimite": _iso(t.get("data_limite")),
         "descricao": t.get("descricao") or "",
         "estado": _estado_portal(t.get("estado", "")),
         "estadoBd": t.get("estado", ""),
         "percentagem": int(t.get("percentagem_conclusao") or 0),
         "aceite": bool(t.get("aceite")),
-        "dataEntrega": _iso(t.get("data_prevista_entrega") or t.get("data_limite")),
+        "dataEntrega": _iso(t.get("data_limite") or t.get("data_prevista_entrega")),
         "dentes": dentes,
     }
     if not is_clinica:
@@ -175,7 +188,7 @@ def portal_bootstrap_view(request):
     solicitacoes = basededados.listar_solicitacoes(id_clinica=clinica_id)
     mensagens = basededados.listar_mensagens(id_clinica=clinica_id)
     notificacoes = basededados.listar_notificacoes(user_id=request.user.id)
-    ficheiros = basededados.listar_ficheiros(id_clinica=clinica_id)
+    ficheiros = basededados.listar_ficheiros(id_clinica=clinica_id, apenas_visiveis_cliente=eh_cliente)
     notas = basededados.listar_notas(apenas_visiveis_cliente=eh_cliente)
 
     return Response(
@@ -272,7 +285,10 @@ def password_reset_request_view(request):
     codigo = f"{secrets.randbelow(900000) + 100000}"
     code_hash = hashlib.sha256(codigo.encode("utf-8")).hexdigest()
     basededados.criar_codigo_recuperacao(user.id, code_hash, timezone.now() + timedelta(minutes=15))
-    return Response({"detail": "Código gerado.", "codigoDemo": codigo})
+    payload = {"detail": "Código gerado."}
+    if settings.DEBUG:
+        payload["codigoDemo"] = codigo
+    return Response(payload)
 
 
 @api_view(["POST"])
@@ -318,7 +334,14 @@ def pedidos_trabalho_view(request):
         return Response({"detail": "Médico obrigatório."}, status=400)
 
     paciente_nome = (request.data.get("paciente") or "Paciente").strip()
-    pac = basededados.inserir_paciente(nome=paciente_nome)
+    paciente_genero = (request.data.get("sexo") or request.data.get("genero") or "").strip()
+    idade_raw = request.data.get("idade")
+    paciente_idade = int(idade_raw) if str(idade_raw or "").strip().isdigit() else None
+    pac = basededados.inserir_paciente(
+        nome=paciente_nome,
+        genero=paciente_genero,
+        idade=paciente_idade,
+    )
     tipos = basededados.listar_tipos_trabalho()
     id_tipo = request.data.get("tipoTrabalhoId") or request.data.get("id_tipo_trabalho") or (tipos[0]["id_tipo_trabalho"] if tipos else None)
     if not id_tipo:
@@ -341,6 +364,22 @@ def pedidos_trabalho_view(request):
         )
     except DatabaseError as exc:
         return Response({"detail": basededados.extract_pg_error(exc)}, status=400)
+
+    natureza = (request.data.get("natureza") or "digital").strip().lower()
+    if natureza not in {"fisico", "digital"}:
+        natureza = "digital"
+    basededados.atualizar_trabalho(
+        id_trab,
+        {
+            "estado": "Em Avaliação",
+            "aceite": False,
+            "natureza": natureza,
+            "material": request.data.get("material") or "",
+            "material_fisico_enviado": (request.data.get("material_fisico_enviado") or "").strip() or None,
+            "data_proxima_consulta": (request.data.get("data_proxima_consulta") or "").strip() or None,
+        },
+    )
+    basededados.gerar_etapas_por_tipo(id_trab)
 
     dentes = request.data.get("dentes") or []
     if dentes:
