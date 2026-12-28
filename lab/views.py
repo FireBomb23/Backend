@@ -6,6 +6,7 @@ Views da API REST (`lab`) usando exclusivamente `@api_view` + `serializers.Seria
 from __future__ import annotations
 
 import os
+from datetime import date, datetime
 from pathlib import Path
 
 from django.conf import settings
@@ -69,7 +70,7 @@ def login_view(request):
     return Response(_session_payload(user, token.key))
 
 
-@api_view(["POST"])
+@api_view(["POST", "DELETE"])
 @permission_classes([IsAuthenticated])
 def logout_view(request):
     Token.objects.filter(user=request.user).delete()
@@ -126,14 +127,24 @@ def dashboard_view(request):
     clinica_id = perms.clinica_do_utilizador(request.user) if eh_cliente else None
     encomendas = basededados.listar_encomendas(id_clinica=clinica_id)
     trabalhos = basededados.listar_trabalhos(id_clinica=clinica_id)
-    atrasadas = basededados.listar_vista("vw_encomendas_atrasadas")
+    if eh_cliente:
+        hoje = date.today()
+        total_atrasadas = sum(
+            1
+            for e in encomendas
+            if e.get("data_prevista_entrega")
+            and e["data_prevista_entrega"] < hoje
+            and e.get("estado") not in {"Concluída", "Cancelada"}
+        )
+    else:
+        total_atrasadas = len(basededados.listar_vista("vw_encomendas_atrasadas"))
     return Response(
         {
             "total_encomendas": len(encomendas),
             "total_trabalhos": len(trabalhos),
             "trabalhos_concluidos": sum(1 for t in trabalhos if t.get("estado") in {"Concluído", "Entregue"}),
             "trabalhos_em_curso": sum(1 for t in trabalhos if t.get("estado") not in {"Concluído", "Entregue", "Cancelado"}),
-            "encomendas_atrasadas": len(atrasadas),
+            "encomendas_atrasadas": total_atrasadas,
         }
     )
 
@@ -145,14 +156,29 @@ def sync_view(request):
     eh_cliente = perms.is_cliente(request.user)
     clinica_id = perms.clinica_do_utilizador(request.user) if eh_cliente else None
     desde = (request.query_params.get("desde") or "").strip() or None
+    desde_dt = None
+    if desde:
+        try:
+            desde_dt = datetime.fromisoformat(desde.replace("Z", "+00:00"))
+        except ValueError:
+            desde_dt = None
 
-    trabalhos = basededados.listar_trabalhos(id_clinica=clinica_id)
-    etapas = basededados.listar_etapas_trabalho(id_clinica=clinica_id)
-    ficheiros = basededados.listar_ficheiros(id_clinica=clinica_id)
-    fotografias = basededados.listar_fotografias(id_clinica=clinica_id)
+    trabalhos = basededados.listar_trabalhos(id_clinica=clinica_id, desde=desde_dt)
+    etapas = basededados.listar_etapas_trabalho(id_clinica=clinica_id, desde=desde_dt)
+    ficheiros = basededados.listar_ficheiros(id_clinica=clinica_id, apenas_visiveis_cliente=eh_cliente)
+    fotografias = basededados.listar_fotografias(
+        id_clinica=clinica_id,
+        desde=desde_dt,
+        apenas_visiveis_cliente=eh_cliente,
+    )
     clinicas = basededados.listar_clinicas(id_clinica=clinica_id)
+    medicos = basededados.listar_medicos(id_clinica=clinica_id)
     pacientes = basededados.listar_pacientes(id_clinica=clinica_id)
-    notificacoes = basededados.listar_notificacoes(user_id=request.user.id)
+    notificacoes = basededados.listar_notificacoes(user_id=request.user.id, desde=desde_dt)
+    notas = basededados.listar_notas(apenas_visiveis_cliente=eh_cliente)
+    tipos_trabalho = basededados.listar_tipos_trabalho()
+    cores = basededados.listar_cores()
+    colaboradores = [] if eh_cliente else basededados.listar_colaboradores()
 
     return Response(
         {
@@ -167,6 +193,10 @@ def sync_view(request):
                     "ordem": e["ordem"],
                     "estado": e["estado"],
                     "trabalho_descricao": e.get("trabalho_descricao") or "",
+                    "colaborador_id": e.get("colaborador_id"),
+                    "colaborador_username": e.get("colaborador_username") or "",
+                    "data_inicio": e["data_inicio"].isoformat() if e.get("data_inicio") else None,
+                    "data_fim": e["data_fim"].isoformat() if e.get("data_fim") else None,
                 }
                 for e in etapas
             ],
@@ -177,14 +207,20 @@ def sync_view(request):
                     "nome": f["nome"],
                     "formato": f.get("formato") or "STL",
                     "tipo": "stl" if (f.get("formato") or "").upper() == "STL" else "ficheiro",
+                    "visivel_cliente": bool(f.get("visivel_cliente", True)),
                     "url": request.build_absolute_uri(f"/api/ficheiros/{f['id_ficheiro']}/download/"),
                 }
                 for f in ficheiros
             ],
             "fotografias": fotografias,
             "clientes": clinicas,
+            "medicos": medicos,
             "pacientes": pacientes,
+            "notas": notas,
             "notificacoes": notificacoes,
+            "tipos_trabalho": tipos_trabalho,
+            "cores": cores,
+            "colaboradores": colaboradores,
         }
     )
 
@@ -222,6 +258,8 @@ def clinicas_view(request):
 @permission_classes([IsAuthenticated])
 def clinica_detail_view(request, pk: int):
     if request.method == "GET":
+        if perms.is_cliente(request.user) and pk != perms.clinica_do_utilizador(request.user):
+            return Response({"detail": "Sem permissão."}, status=403)
         row = basededados.obter_clinica(pk)
         return Response(row) if row else Response({"detail": "Não encontrada."}, status=404)
     if not perms.is_lab_user(request.user):
@@ -351,6 +389,8 @@ def encomenda_detail_view(request, pk: int):
     enc = basededados.obter_encomenda(pk)
     if not enc:
         return Response({"detail": "Encomenda não encontrada."}, status=404)
+    if perms.is_cliente(request.user) and enc["id_clinica"] != perms.clinica_do_utilizador(request.user):
+        return Response({"detail": "Sem permissão."}, status=403)
     if request.method == "GET":
         enc["trabalhos"] = basededados.listar_trabalhos(id_encomenda=pk)
         enc["historico"] = basededados.listar_historico(id_encomenda=pk)
@@ -397,6 +437,7 @@ def trabalhos_view(request):
             id_tipo_trabalho=int(request.data["id_tipo_trabalho"]),
             id_cor=int(request.data["id_cor"]) if request.data.get("id_cor") else None,
             desc_trabalho=request.data.get("descricao") or "",
+            material=request.data.get("material") or "",
         )
     except (KeyError, ValueError, DatabaseError) as exc:
         msg = basededados.extract_pg_error(exc) if isinstance(exc, DatabaseError) else str(exc)
@@ -459,17 +500,67 @@ def trabalho_acao_portal_view(request, pk: int, acao: str):
             return Response({"detail": basededados.extract_pg_error(exc)}, status=400)
     elif acao == "assign":
         basededados.atualizar_trabalho(pk, {"colaborador_atual_id": request.user.id, "aceite": True})
+    elif acao == "assume":
+        id_etapa = request.data.get("id_etapa") or request.data.get("etapa_id")
+        if not id_etapa:
+            return Response({"detail": "Indique a etapa a assumir (id_etapa)."}, status=400)
+        try:
+            basededados.assumir_etapa(pk, int(id_etapa), request.user.id)
+        except (ValueError, DatabaseError) as exc:
+            msg = basededados.extract_pg_error(exc) if isinstance(exc, DatabaseError) else str(exc)
+            return Response({"detail": msg}, status=400)
+    elif acao == "finish_stage":
+        id_etapa = request.data.get("id_etapa") or request.data.get("etapa_id")
+        sub_acao = (request.data.get("acao") or "encaminhar").strip().lower()
+        prox_colab = request.data.get("proximo_colaborador_id")
+        prox_etapa = request.data.get("proxima_etapa_id")
+        motivo = (request.data.get("motivo") or "").strip() or None
+        if not id_etapa:
+            return Response({"detail": "id_etapa obrigatório."}, status=400)
+        try:
+            basededados.finalizar_etapa_transicao(
+                int(id_etapa),
+                sub_acao,
+                proximo_colaborador_id=int(prox_colab) if prox_colab else None,
+                proxima_etapa_id=int(prox_etapa) if prox_etapa else None,
+                motivo_standby=motivo,
+            )
+        except (ValueError, DatabaseError) as exc:
+            msg = basededados.extract_pg_error(exc) if isinstance(exc, DatabaseError) else str(exc)
+            return Response({"detail": msg}, status=400)
     elif acao == "hold":
-        basededados.atualizar_trabalho(pk, {"estado": "Standby", "motivo_standby": request.data.get("motivo", "")})
+        motivo = (request.data.get("motivo") or "").strip()
+        if not motivo:
+            return Response({"detail": "Indique a justificação para standby."}, status=400)
+        basededados.atualizar_trabalho(pk, {"estado": "Standby", "motivo_standby": motivo})
     elif acao == "resume":
-        basededados.atualizar_trabalho(pk, {"estado": "Em Produção", "motivo_standby": ""})
+        basededados.atualizar_trabalho(pk, {"estado": "Em Processamento", "motivo_standby": ""})
+    elif acao == "complete":
+        basededados.atualizar_trabalho(pk, {"estado": "Concluído", "percentagem_conclusao": 100, "data_conclusao": date.today()})
     elif acao == "deliver":
         basededados.atualizar_trabalho(pk, {"estado": "Entregue", "percentagem_conclusao": 100})
     elif acao == "accept":
-        basededados.atualizar_trabalho(pk, {"aceite": True, "estado": "Em Produção"})
+        perfil = perms.obter_perfil(request.user) or {}
+        if not (perms.is_admin(request.user) or bool(perfil.get("is_rececionista"))):
+            return Response({"detail": "Apenas administradores ou rececionistas podem aceitar trabalhos."}, status=403)
+        data_limite = (request.data.get("data_limite") or request.data.get("dataLimite") or "").strip()
+        if not data_limite:
+            return Response({"detail": "A data limite é obrigatória ao aceitar o trabalho."}, status=400)
+        try:
+            basededados.aceitar_trabalho(pk, data_limite)
+        except DatabaseError as exc:
+            return Response({"detail": basededados.extract_pg_error(exc)}, status=400)
     else:
         return Response({"detail": "Ação desconhecida."}, status=400)
     return Response(basededados.obter_trabalho(pk))
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def colaboradores_view(request):
+    if not perms.is_lab_user(request.user):
+        return Response({"detail": "Sem permissão."}, status=403)
+    return Response(basededados.listar_colaboradores())
 
 
 @api_view(["GET", "POST"])
@@ -533,6 +624,20 @@ def grupo_dentes_create_view(request):
 # Ficheiros (STL) e Fotografias Clínicas (ADM Aulas 11 e 12)
 # ---------------------------------------------------------------------------
 
+def _parse_visivel_cliente(request, eh_cliente: bool) -> bool:
+    if eh_cliente:
+        return True
+    vis = str(request.data.get("visibilidade") or "").strip().lower()
+    if vis in {"interna", "interno", "lab"}:
+        return False
+    if vis in {"cliente", "publica", "pública"}:
+        return True
+    raw = request.data.get("visivel_cliente")
+    if raw is None:
+        return True
+    return str(raw).strip().lower() in {"1", "true", "sim", "yes"}
+
+
 @api_view(["GET", "POST"])
 @permission_classes([IsAuthenticated])
 @parser_classes([MultiPartParser, FormParser, JSONParser])
@@ -540,7 +645,7 @@ def ficheiros_view(request):
     eh_cliente = perms.is_cliente(request.user)
     cid = perms.clinica_do_utilizador(request.user) if eh_cliente else None
     if request.method == "GET":
-        return Response(basededados.listar_ficheiros(id_clinica=cid))
+        return Response(basededados.listar_ficheiros(id_clinica=cid, apenas_visiveis_cliente=eh_cliente))
 
     uploaded = request.FILES.get("ficheiro") or request.FILES.get("file")
     id_trabalho = request.data.get("id_trabalho") or request.data.get("trabalho_id") or request.data.get("trabalhoId")
@@ -551,7 +656,8 @@ def ficheiros_view(request):
 
     ext = Path(uploaded.name).suffix.lstrip(".").upper() or "BIN"
     rel_path = _save_uploaded_file(uploaded, "ficheiros")
-    row = basededados.inserir_ficheiro(int(id_trabalho), uploaded.name, ext, rel_path)
+    visivel = _parse_visivel_cliente(request, eh_cliente)
+    row = basededados.inserir_ficheiro(int(id_trabalho), uploaded.name, ext, rel_path, visivel_cliente=visivel)
     return Response(row, status=201)
 
 
@@ -561,7 +667,9 @@ def ficheiro_download_view(request, pk: int):
     reg = basededados.obter_ficheiro(pk)
     if not reg:
         return Response({"detail": "Ficheiro não encontrado."}, status=404)
-    if perms.is_cliente(request.user) and reg["id_clinica"] != perms.clinica_do_utilizador(request.user):
+    if perms.is_cliente(request.user) and (
+        reg["id_clinica"] != perms.clinica_do_utilizador(request.user) or not reg.get("visivel_cliente", True)
+    ):
         return Response({"detail": "Sem permissão."}, status=403)
     full_path = Path(settings.MEDIA_ROOT) / basededados.normalize_media_path(reg["caminho"])
     if not full_path.exists():
@@ -576,14 +684,15 @@ def fotografias_view(request):
     eh_cliente = perms.is_cliente(request.user)
     cid = perms.clinica_do_utilizador(request.user) if eh_cliente else None
     if request.method == "GET":
-        return Response(basededados.listar_fotografias(id_clinica=cid))
+        return Response(basededados.listar_fotografias(id_clinica=cid, apenas_visiveis_cliente=eh_cliente))
 
     uploaded = request.FILES.get("ficheiro") or request.FILES.get("foto") or request.FILES.get("file")
     id_trabalho = request.data.get("id_trabalho") or request.data.get("trabalho_id") or request.data.get("trabalhoId")
     if not uploaded or not id_trabalho:
         return Response({"detail": "ficheiro e id_trabalho são obrigatórios."}, status=400)
     rel_path = _save_uploaded_file(uploaded, "fotografias")
-    row = basededados.inserir_fotografia(int(id_trabalho), rel_path)
+    visivel = _parse_visivel_cliente(request, eh_cliente)
+    row = basededados.inserir_fotografia(int(id_trabalho), rel_path, visivel_cliente=visivel)
     return Response(row, status=201)
 
 
@@ -629,41 +738,43 @@ def notificacao_ler_view(request, pk: int):
     return Response(row) if row else Response({"detail": "Não encontrada."}, status=404)
 
 
-def _vista_response(nome_vista: str):
+def _vista_response(request, nome_vista: str):
+    if not perms.is_lab_user(request.user):
+        return Response({"detail": "Sem permissão."}, status=403)
     return Response(basededados.listar_vista(nome_vista))
 
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def vista_encomendas_detalhe(request):
-    return _vista_response("vw_encomendas_detalhe")
+    return _vista_response(request, "vw_encomendas_detalhe")
 
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def vista_trabalhos_producao(request):
-    return _vista_response("vw_trabalhos_producao")
+    return _vista_response(request, "vw_trabalhos_producao")
 
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def vista_encomendas_atrasadas(request):
-    return _vista_response("vw_encomendas_atrasadas")
+    return _vista_response(request, "vw_encomendas_atrasadas")
 
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def vista_encomendas_resumo(request):
-    return _vista_response("vw_encomendas_resumo")
+    return _vista_response(request, "vw_encomendas_resumo")
 
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def vista_materiais_por_trabalho(request):
-    return _vista_response("vw_materiais_por_trabalho")
+    return _vista_response(request, "vw_materiais_por_trabalho")
 
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def vista_producao_por_clinica(request):
-    return _vista_response("vw_producao_por_clinica")
+    return _vista_response(request, "vw_producao_por_clinica")
