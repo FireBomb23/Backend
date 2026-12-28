@@ -14,6 +14,7 @@ urlpatterns = [
     path("auth/omd-login/", bridge.omd_login_view),
     path("auth/login-omd/", bridge.omd_login_view),
     path("auth/logout/", v.logout_view),
+    path("logout/", v.logout_view),
     path("auth/me/", v.current_user_view),
     path("auth/current-user/", v.current_user_view),
     path("auth/register/", v.register_view),
@@ -29,6 +30,7 @@ urlpatterns = [
     # Entidades (via basededados.py)
     path("clinicas/", v.clinicas_view),
     path("clinicas/<int:pk>/", v.clinica_detail_view),
+    path("colaboradores/", v.colaboradores_view),
     path("medicos/", v.medicos_view),
     path("pacientes/", v.pacientes_view),
     path("materiais/", v.materiais_view),
