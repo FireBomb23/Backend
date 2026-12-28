@@ -1,99 +1,94 @@
-"""Formulários do portal web (app `laboratorio`).
-
-PARA A DEFESA
-- O mixin `W` aplica a classe CSS `form-control` a todos os campos, para os
-  formulários ficarem com o mesmo aspeto sem repetir código.
-- Há formulários para clínicas, médicos, pacientes, encomendas, trabalhos,
-  grupos de dentes, materiais e upload de ficheiros.
+"""
+Formulários Django (`forms.Form` e `forms.ChoiceField`, sem `ModelForm`) — ABD Aulas 6 e 7.
+As opções das dropdowns são carregadas dinamicamente a partir de `lab.basededados`.
 """
 
 from django import forms
-from . import models as m
+
+from lab import basededados
 
 
-class W:
-    """Mixin: aplica a classe CSS a todos os widgets."""
-    def __init__(self, *a, **kw):
-        super().__init__(*a, **kw)
-        for f in self.fields.values():
-            f.widget.attrs.setdefault("class", "form-control")
+class ClinicaForm(forms.Form):
+    nome = forms.CharField(label="Nome", max_length=150)
+    nif = forms.CharField(label="NIF", max_length=20)
+    morada = forms.CharField(label="Morada", required=False, max_length=255)
+    telefone = forms.CharField(label="Telefone", required=False, max_length=30)
+    email = forms.EmailField(label="Email", required=False)
 
 
-class DateInput(forms.DateInput):
-    input_type = "date"
+class MedicoForm(forms.Form):
+    nome = forms.CharField(label="Nome", max_length=150)
+    especialidade = forms.CharField(label="Especialidade", required=False, max_length=120)
+    contato = forms.CharField(label="Contacto", required=False, max_length=50)
+    id_clinica = forms.ChoiceField(label="Clínica")
 
-    def __init__(self, **kw):
-        kw.setdefault("format", "%Y-%m-%d")
-        super().__init__(**kw)
-
-
-class ClinicaForm(W, forms.ModelForm):
-    class Meta:
-        model = m.Clinica
-        fields = ["nome", "nif", "morada", "email", "telefone"]
-
-
-class MedicoForm(W, forms.ModelForm):
-    class Meta:
-        model = m.Medico
-        fields = ["nome", "especialidade", "contato", "clinica"]
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["id_clinica"].choices = [
+            (str(c["id_clinica"]), f"{c['nome']} (NIF {c['nif']})")
+            for c in basededados.listar_clinicas()
+        ]
 
 
-class PacienteForm(W, forms.ModelForm):
-    class Meta:
-        model = m.Paciente
-        fields = ["nome", "data_nascimento", "genero", "contato"]
-        widgets = {"data_nascimento": DateInput()}
+class PacienteForm(forms.Form):
+    nome = forms.CharField(label="Nome", max_length=150)
+    data_nascimento = forms.DateField(label="Data de Nascimento", required=False, widget=forms.DateInput(attrs={"type": "date"}))
+    genero = forms.CharField(label="Género", required=False, max_length=30)
+    contato = forms.CharField(label="Contacto", required=False, max_length=50)
 
 
-class EncomendaNovaForm(W, forms.Form):
-    """Criação -> chama o procedimento sp_criar_encomenda_completa (encomenda + 1.º trabalho)."""
-    medico = forms.ModelChoiceField(m.Medico.objects.all())
-    paciente = forms.ModelChoiceField(m.Paciente.objects.all())
-    data_prevista = forms.DateField(required=False, widget=DateInput())
-    observacoes = forms.CharField(required=False, widget=forms.Textarea(attrs={"rows": 2}))
-    informacoes_clinicas = forms.CharField(required=False, widget=forms.Textarea(attrs={"rows": 2}))
-    tipo_trabalho = forms.ModelChoiceField(m.TipoTrabalho.objects.all(), label="Tipo do 1.º trabalho")
-    cor = forms.ModelChoiceField(m.Cor.objects.all(), required=False)
-    descricao_trabalho = forms.CharField(required=False, widget=forms.Textarea(attrs={"rows": 2}))
+class MaterialForm(forms.Form):
+    designacao = forms.CharField(label="Designação", max_length=120)
+    unidade_medida = forms.CharField(label="Unidade de Medida", required=False, max_length=40)
+    lote = forms.CharField(label="Lote", required=False, max_length=60)
+    descricao = forms.CharField(label="Descrição", required=False, widget=forms.Textarea(attrs={"rows": 2}))
 
 
-class EncomendaEditarForm(W, forms.ModelForm):
-    class Meta:
-        model = m.Encomenda
-        fields = ["data_prevista_entrega", "data_entrega", "estado",
-                  "observacoes", "informacoes_clinicas", "medico", "paciente"]
-        widgets = {"data_prevista_entrega": DateInput(), "data_entrega": DateInput(),
-                   "observacoes": forms.Textarea(attrs={"rows": 3}),
-                   "informacoes_clinicas": forms.Textarea(attrs={"rows": 3})}
+class EncomendaForm(forms.Form):
+    id_medico = forms.ChoiceField(label="Médico")
+    id_paciente = forms.ChoiceField(label="Paciente")
+    data_prevista_entrega = forms.DateField(label="Data Prevista de Entrega", required=False, widget=forms.DateInput(attrs={"type": "date"}))
+    id_tipo_trabalho = forms.ChoiceField(label="Tipo de Trabalho")
+    id_cor = forms.ChoiceField(label="Cor", required=False)
+    descricao_trabalho = forms.CharField(label="Descrição do Trabalho", required=False, max_length=255)
+    observacoes = forms.CharField(label="Observações", required=False, widget=forms.Textarea(attrs={"rows": 2}))
+    informacoes_clinicas = forms.CharField(label="Informações Clínicas", required=False, widget=forms.Textarea(attrs={"rows": 2}))
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["id_medico"].choices = [
+            (str(m["id_medico"]), f"{m['nome']} — {m['clinica_nome']}")
+            for m in basededados.listar_medicos()
+        ]
+        self.fields["id_paciente"].choices = [
+            (str(p["id_paciente"]), p["nome"])
+            for p in basededados.listar_pacientes()
+        ]
+        self.fields["id_tipo_trabalho"].choices = [
+            (str(t["id_tipo_trabalho"]), t["designacao"])
+            for t in basededados.listar_tipos_trabalho()
+        ]
+        self.fields["id_cor"].choices = [("", "---")] + [
+            (str(c["id_cor"]), f"{c['codigo']} — {c['designacao']}")
+            for c in basededados.listar_cores()
+        ]
 
 
-class CancelarForm(W, forms.Form):
-    motivo = forms.CharField(max_length=200)
+class UtilizadorForm(forms.Form):
+    username = forms.CharField(label="Utilizador", max_length=100)
+    email = forms.EmailField(label="Email")
+    password = forms.CharField(label="Palavra-passe", widget=forms.PasswordInput)
+    first_name = forms.CharField(label="Primeiro Nome", required=False, max_length=100)
+    last_name = forms.CharField(label="Último Nome", required=False, max_length=100)
+    tipo_utilizador = forms.ChoiceField(
+        label="Perfil",
+        choices=[("ADMIN", "Administrador"), ("COLABORADOR", "Colaborador"), ("CLIENTE", "Cliente")],
+    )
+    id_clinica = forms.ChoiceField(label="Clínica (opcional)", required=False)
 
-
-class TrabalhoNovoForm(W, forms.Form):
-    """Criação -> chama o procedimento sp_adicionar_trabalho."""
-    tipo_trabalho = forms.ModelChoiceField(m.TipoTrabalho.objects.all())
-    cor = forms.ModelChoiceField(m.Cor.objects.all(), required=False)
-    material = forms.CharField(required=False, max_length=100)
-    descricao = forms.CharField(required=False, widget=forms.Textarea(attrs={"rows": 3}))
-
-
-class GrupoDentesForm(W, forms.Form):
-    designacao = forms.CharField(max_length=100)
-    cor = forms.ModelChoiceField(m.Cor.objects.all(), required=False)
-    material = forms.ModelChoiceField(m.Material.objects.all(), required=False)
-    observacoes = forms.CharField(required=False, widget=forms.Textarea(attrs={"rows": 2}))
-    dentes = forms.ModelMultipleChoiceField(
-        m.Dente.objects.all(), widget=forms.SelectMultiple(attrs={"size": 10}))
-
-
-class TrabalhoMaterialForm(W, forms.ModelForm):
-    class Meta:
-        model = m.TrabalhoMaterial
-        fields = ["material", "quantidade", "observacoes"]
-
-
-class UploadForm(W, forms.Form):
-    ficheiro = forms.FileField()
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["id_clinica"].choices = [("", "---")] + [
+            (str(c["id_clinica"]), c["nome"])
+            for c in basededados.listar_clinicas()
+        ]
