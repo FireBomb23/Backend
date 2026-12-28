@@ -20,6 +20,20 @@ from .forms import ClinicaForm, EncomendaForm, MaterialForm, MedicoForm, Pacient
 User = get_user_model()
 
 
+def _exigir_lab(request):
+    if not perms.is_lab_user(request.user):
+        messages.error(request, "Sem permissão para aceder a esta área.")
+        return redirect("dashboard_cliente")
+    return None
+
+
+def _exigir_admin(request):
+    if not perms.is_admin(request.user):
+        messages.error(request, "Acesso reservado a administradores.")
+        return redirect("dashboard_cliente" if perms.is_cliente(request.user) else "dashboard")
+    return None
+
+
 def website(request):
     return render(
         request,
@@ -59,6 +73,9 @@ def logout_view(request):
 
 @login_required
 def dashboard(request):
+    negado = _exigir_lab(request)
+    if negado:
+        return negado
     return render(
         request,
         "laboratorio/dashboard.html",
@@ -73,6 +90,9 @@ def dashboard(request):
 
 @login_required
 def dashboard_colaborador(request):
+    negado = _exigir_lab(request)
+    if negado:
+        return negado
     return render(
         request,
         "laboratorio/dashboard_colaborador.html",
@@ -99,6 +119,9 @@ def dashboard_cliente(request):
 
 @login_required
 def clinica_list(request):
+    negado = _exigir_lab(request)
+    if negado:
+        return negado
     return render(
         request,
         "laboratorio/lista_simples.html",
@@ -113,6 +136,9 @@ def clinica_list(request):
 
 @login_required
 def clinica_create(request):
+    negado = _exigir_lab(request)
+    if negado:
+        return negado
     form = ClinicaForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         try:
@@ -125,6 +151,9 @@ def clinica_create(request):
 
 @login_required
 def medico_list(request):
+    negado = _exigir_lab(request)
+    if negado:
+        return negado
     return render(
         request,
         "laboratorio/lista_simples.html",
@@ -139,6 +168,9 @@ def medico_list(request):
 
 @login_required
 def medico_create(request):
+    negado = _exigir_lab(request)
+    if negado:
+        return negado
     form = MedicoForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         d = form.cleaned_data
@@ -154,6 +186,9 @@ def medico_create(request):
 
 @login_required
 def paciente_list(request):
+    negado = _exigir_lab(request)
+    if negado:
+        return negado
     return render(
         request,
         "laboratorio/lista_simples.html",
@@ -168,6 +203,9 @@ def paciente_list(request):
 
 @login_required
 def paciente_create(request):
+    negado = _exigir_lab(request)
+    if negado:
+        return negado
     form = PacienteForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         basededados.inserir_paciente(**form.cleaned_data)
@@ -177,6 +215,9 @@ def paciente_create(request):
 
 @login_required
 def material_list(request):
+    negado = _exigir_lab(request)
+    if negado:
+        return negado
     return render(
         request,
         "laboratorio/lista_simples.html",
@@ -191,6 +232,9 @@ def material_list(request):
 
 @login_required
 def material_create(request):
+    negado = _exigir_lab(request)
+    if negado:
+        return negado
     form = MaterialForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         basededados.inserir_material(**form.cleaned_data)
@@ -237,6 +281,9 @@ def encomenda_detail(request, pk: int):
     enc = basededados.obter_encomenda(pk)
     if not enc:
         return redirect("encomenda_list")
+    if perms.is_cliente(request.user) and enc["id_clinica"] != perms.clinica_do_utilizador(request.user):
+        messages.error(request, "Sem permissão para consultar esta encomenda.")
+        return redirect("dashboard_cliente")
     return render(
         request,
         "laboratorio/encomenda_detail.html",
@@ -250,6 +297,9 @@ def encomenda_detail(request, pk: int):
 
 @login_required
 def encomenda_cancelar(request, pk: int):
+    negado = _exigir_lab(request)
+    if negado:
+        return negado
     if request.method == "POST":
         motivo = (request.POST.get("motivo") or "Cancelado via portal").strip()
         try:
@@ -262,6 +312,9 @@ def encomenda_cancelar(request, pk: int):
 
 @login_required
 def encomenda_apagar(request, pk: int):
+    negado = _exigir_lab(request)
+    if negado:
+        return negado
     if request.method == "POST":
         try:
             basededados.apagar_encomenda(pk)
@@ -286,6 +339,9 @@ def trabalho_detail(request, pk: int):
     trab = basededados.obter_trabalho(pk)
     if not trab:
         return redirect("trabalho_list")
+    if perms.is_cliente(request.user) and trab["id_clinica"] != perms.clinica_do_utilizador(request.user):
+        messages.error(request, "Sem permissão para consultar este trabalho.")
+        return redirect("dashboard_cliente")
     return render(
         request,
         "laboratorio/trabalho_detail.html",
@@ -302,6 +358,9 @@ def trabalho_detail(request, pk: int):
 
 @login_required
 def trabalho_avancar(request, pk: int):
+    negado = _exigir_lab(request)
+    if negado:
+        return negado
     if request.method == "POST":
         try:
             basededados.avancar_etapa_trabalho(pk)
@@ -312,6 +371,12 @@ def trabalho_avancar(request, pk: int):
 
 @login_required
 def nota_create(request, pk: int):
+    trab = basededados.obter_trabalho(pk)
+    if not trab:
+        return redirect("trabalho_list")
+    if perms.is_cliente(request.user) and trab["id_clinica"] != perms.clinica_do_utilizador(request.user):
+        messages.error(request, "Sem permissão para comentar este trabalho.")
+        return redirect("dashboard_cliente")
     if request.method == "POST":
         conteudo = (request.POST.get("conteudo") or "").strip()
         if conteudo:
@@ -322,11 +387,17 @@ def nota_create(request, pk: int):
 
 @login_required
 def utilizador_list(request):
+    negado = _exigir_admin(request)
+    if negado:
+        return negado
     return render(request, "laboratorio/utilizador_list.html", {"perfis": basededados.listar_perfis()})
 
 
 @login_required
 def utilizador_create(request):
+    negado = _exigir_admin(request)
+    if negado:
+        return negado
     form = UtilizadorForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         d = form.cleaned_data
@@ -349,6 +420,9 @@ def utilizador_create(request):
 
 @login_required
 def catalogo_stock(request):
+    negado = _exigir_lab(request)
+    if negado:
+        return negado
     return render(
         request,
         "laboratorio/catalogo_stock.html",
