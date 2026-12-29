@@ -13,7 +13,7 @@ from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
 from django.core.files.storage import default_storage
 from django.db import DatabaseError
-from django.http import FileResponse
+from django.http import FileResponse, HttpResponse
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.authtoken.models import Token
@@ -655,9 +655,18 @@ def ficheiros_view(request):
         return Response({"detail": "Ficheiro excede 100 MB."}, status=400)
 
     ext = Path(uploaded.name).suffix.lstrip(".").upper() or "BIN"
+    raw_bytes = uploaded.read()
+    uploaded.seek(0)
     rel_path = _save_uploaded_file(uploaded, "ficheiros")
     visivel = _parse_visivel_cliente(request, eh_cliente)
-    row = basededados.inserir_ficheiro(int(id_trabalho), uploaded.name, ext, rel_path, visivel_cliente=visivel)
+    row = basededados.inserir_ficheiro(
+        int(id_trabalho),
+        uploaded.name,
+        ext,
+        rel_path,
+        visivel_cliente=visivel,
+        conteudo=raw_bytes,
+    )
     return Response(row, status=201)
 
 
@@ -672,9 +681,13 @@ def ficheiro_download_view(request, pk: int):
     ):
         return Response({"detail": "Sem permissão."}, status=403)
     full_path = Path(settings.MEDIA_ROOT) / basededados.normalize_media_path(reg["caminho"])
-    if not full_path.exists():
-        return Response({"detail": "Ficheiro indisponível em disco."}, status=404)
-    return FileResponse(open(full_path, "rb"), as_attachment=True, filename=reg["nome"])
+    if full_path.exists():
+        return FileResponse(open(full_path, "rb"), as_attachment=True, filename=reg["nome"])
+    if reg.get("conteudo"):
+        resp = HttpResponse(bytes(reg["conteudo"]), content_type="application/octet-stream")
+        resp["Content-Disposition"] = f'attachment; filename="{reg["nome"]}"'
+        return resp
+    return Response({"detail": "Ficheiro indisponível em disco."}, status=404)
 
 
 @api_view(["GET", "POST"])

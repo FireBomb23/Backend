@@ -25,6 +25,7 @@ ALTER TABLE trabalhos ADD COLUMN IF NOT EXISTS data_aceitacao TIMESTAMP;
 
 -- 3. Controlo de visibilidade para o cliente em ficheiros e fotografias (Anexo A pág. 5)
 ALTER TABLE ficheiros ADD COLUMN IF NOT EXISTS visivel_cliente BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE ficheiros ADD COLUMN IF NOT EXISTS conteudo BYTEA;
 ALTER TABLE fotografias ADD COLUMN IF NOT EXISTS visivel_cliente BOOLEAN NOT NULL DEFAULT TRUE;
 
 -- 4. Os 12 tipos de trabalho definidos pela cliente (notas manuscritas págs. 2-3)

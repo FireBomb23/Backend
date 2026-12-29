@@ -881,7 +881,7 @@ def listar_ficheiros(
 def obter_ficheiro(id_ficheiro: int) -> dict[str, Any] | None:
     return executar_select_um(
         """
-        SELECT f.id_ficheiro, f.nome, f.formato, f.caminho, f.id_trabalho, f.visivel_cliente, m.id_clinica
+        SELECT f.id_ficheiro, f.nome, f.formato, f.caminho, f.id_trabalho, f.visivel_cliente, f.conteudo, m.id_clinica
         FROM ficheiros f
         JOIN trabalhos t ON t.id_trabalho = f.id_trabalho
         JOIN encomendas e ON e.id_encomenda = t.id_encomenda
@@ -898,14 +898,15 @@ def inserir_ficheiro(
     formato: str,
     caminho: str,
     visivel_cliente: bool = True,
+    conteudo: bytes | None = None,
 ) -> dict[str, Any] | None:
     return executar_comando(
         """
-        INSERT INTO ficheiros (nome, formato, caminho, id_trabalho, visivel_cliente)
-        VALUES (%s, %s, %s, %s, %s)
-        RETURNING *;
+        INSERT INTO ficheiros (nome, formato, caminho, id_trabalho, visivel_cliente, conteudo)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        RETURNING id_ficheiro, nome, formato, caminho, id_trabalho, visivel_cliente;
         """,
-        [nome, formato, normalize_media_path(caminho), id_trabalho, visivel_cliente],
+        [nome, formato, normalize_media_path(caminho), id_trabalho, visivel_cliente, conteudo],
     )
 
 
